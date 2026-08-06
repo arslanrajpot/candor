@@ -25,6 +25,7 @@ import { pdfIndexEntryForReport } from "@/lib/apply/cv-selection.mjs";
 // reader) cannot drift apart, and so the read rule is testable from web/tests.
 import { NOTES_START, NOTES_END, profilePath as profileMemoryPath, readProfileMemory } from "@/lib/profile-memory.mjs";
 import { normalizeMemoryFact } from "@/lib/memory-fact.mjs";
+import { currentTenant } from "@/lib/accounts/tenant.mjs";
 
 /**
  * Resolve the career-ops "home" — the directory holding the user's sibling
@@ -34,6 +35,37 @@ import { normalizeMemoryFact } from "@/lib/memory-fact.mjs";
  * checkout — see web/.env.local.
  */
 export function careerOpsRoot(): string {
+  // In multi-user mode this is the signed-in user's own folder (the owner's
+  // root for an admin, an empty folder for anyone not signed in); otherwise
+  // it is the owner root, exactly as before. See lib/accounts/tenant.mjs.
+  return currentTenant(ownerDataRoot()).root;
+}
+
+/** The app's own checkout (modes/, templates/, scripts): the same for every user. */
+export function codeRoot(): string {
+  return resolveCodeRoot(process.cwd(), process.env);
+}
+
+/**
+ * Environment for an engine script run on behalf of the current request.
+ *
+ * The engine resolves its data root from CAREER_OPS_ROOT (path-resolver.mjs),
+ * not from its working directory, so a script started with only
+ * `cwd: careerOpsRoot()` would still read the OWNER's data. Every script run
+ * must therefore pass this env. With multi-user mode off it names the same
+ * root the script would have resolved anyway.
+ */
+export function scriptEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const root = careerOpsRoot();
+  return { ...process.env, ...extra, CAREER_OPS_ROOT: root, CAREER_OPS_DATA_DIR: root };
+}
+
+/**
+ * The owner's data root, regardless of who is signed in. Only for code that
+ * must address the owner specifically (the accounts database, admin pages);
+ * everything that reads or writes user data goes through careerOpsRoot().
+ */
+export function ownerDataRoot(): string {
   // `process.cwd()` is `<core>/web` for `next dev`/`next start`, so its parent is
   // the core checkout — the same directory `path-resolver.mjs` calls `__dirname`.
   // resolveDataRoot() needs it explicitly because relative env values and marker

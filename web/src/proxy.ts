@@ -8,6 +8,9 @@ import {
 import { verifySessionToken, DASHBOARD_SESSION_COOKIE } from "@/lib/dashboard-session.mjs";
 import { isPublicRoute } from "@/lib/public-routes.mjs";
 import { safeNextPath } from "@/lib/safe-redirect.mjs";
+import { isMultiUser, sessionSecret } from "@/lib/accounts/config.mjs";
+import { ACCOUNT_SESSION_COOKIE, verifyAccountToken } from "@/lib/accounts/session.mjs";
+import { isAdminOnlyRoute } from "@/lib/accounts/routes.mjs";
 
 // Optional, opt-in password gate layered on top of the origin/host guard
 // below. That guard protects a *local* install from CSRF and LAN reachability;
@@ -58,6 +61,59 @@ async function checkDashboardAuth(req: NextRequest) {
   return NextResponse.redirect(url);
 }
 
+// Multi-user mode's gate: every non-public route needs a signed account
+// session, and admin-only routes need the admin role. This checks only the
+// signature and expiry (cheap, no database); the server re-checks that the
+// user still exists, is active and that the session was not revoked, and
+// serves an empty folder otherwise (lib/accounts/tenant.mjs).
+function checkAccountAuth(req: NextRequest) {
+  const { pathname, search } = req.nextUrl;
+  let claims = null;
+  try {
+    const token = req.cookies.get(ACCOUNT_SESSION_COOKIE)?.value;
+    claims = token ? verifyAccountToken(token, sessionSecret()) : null;
+  } catch {
+    claims = null; // CANDOR_SESSION_SECRET missing: nobody can be signed in
+  }
+
+  if (isPublicRoute(pathname)) {
+    // Signed-in users have no use for the sign-in and sign-up forms.
+    if (claims && (pathname === "/sign-in" || pathname === "/sign-up")) {
+      const url = req.nextUrl.clone();
+      url.pathname = safeNextPath(req.nextUrl.searchParams.get("next"));
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
+    return null;
+  }
+
+  if (!claims) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Sign-in required." }, { status: 401 });
+    }
+    const url = req.nextUrl.clone();
+    url.search = "";
+    if (pathname === "/") {
+      url.pathname = "/welcome";
+    } else {
+      url.pathname = "/sign-in";
+      url.searchParams.set("next", pathname + search);
+    }
+    return NextResponse.redirect(url);
+  }
+
+  if (claims.role !== "admin" && isAdminOnlyRoute(pathname)) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "This feature is available to the administrator only." }, { status: 403 });
+    }
+    const url = req.nextUrl.clone();
+    url.pathname = "/";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+  return null;
+}
+
 // Single choke point over everything the dashboard serves. Every request is
 // gated on the same-origin + loopback guard before it can reach a route handler
 // (which may spawn a child process or write the user's files) or a page (which
@@ -87,7 +143,8 @@ export async function proxy(req: NextRequest) {
     return NextResponse.json({ error: decision.reason }, { status: decision.status });
   }
 
-  const authResponse = await checkDashboardAuth(req);
+  // Multi-user mode replaces the single-password gate entirely.
+  const authResponse = isMultiUser() ? checkAccountAuth(req) : await checkDashboardAuth(req);
   if (authResponse) return authResponse;
 
   return NextResponse.next();

@@ -284,3 +284,8 @@ data/interview-prep/
 .next/
 web/.next/
 web/out/
+
+# Multi-user mode: per-user data folders and the accounts database (synced to the
+# private data repo, never committed to this public one)
+/workspaces/
+data/candor-accounts.db*
