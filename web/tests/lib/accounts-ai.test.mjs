@@ -1,0 +1,104 @@
+// Multi-user AI runs: environment scrubbing, pricing and the metering proxy.
+// Run: node --test tests/lib/accounts-ai.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { tenantEnv } from "../../src/lib/accounts/ai-runtime.mjs";
+import { costOf, pricesFor } from "../../src/lib/accounts/pricing.mjs";
+import { createStreamMeter, endRun, ensureMeteringProxy, registerRun } from "../../src/lib/accounts/metering-proxy.mjs";
+import { apiKeyProblem, decryptSecret, encryptSecret } from "../../src/lib/accounts/keys.mjs";
+
+const SERVER_ENV = {
+  PATH: "/usr/bin",
+  LANG: "en_US.UTF-8",
+  CANDOR_SESSION_SECRET: "s".repeat(40),
+  CANDOR_ENCRYPTION_KEY: "e".repeat(40),
+  CANDOR_DATA_PAT: "ghp_secret",
+  CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-owner",
+  CANDOR_COMPANY_ANTHROPIC_API_KEY: "sk-ant-api-company",
+  GEMINI_API_KEY: "g",
+  CAREER_OPS_ROOT: "/app",
+};
+
+test("a user's agent environment carries none of the server's secrets", () => {
+  const env = tenantEnv({
+    root: "/app/workspaces/u1",
+    runEnv: { ANTHROPIC_API_KEY: "sk-ant-api-user" },
+    callerEnv: { ...SERVER_ENV, CAREER_OPS_TRACKER_LOCK_TIMEOUT_MS: "5000", SNEAKY_TOKEN: "x" },
+    serverEnv: SERVER_ENV,
+  });
+  for (const name of ["CANDOR_SESSION_SECRET", "CANDOR_ENCRYPTION_KEY", "CANDOR_DATA_PAT", "CLAUDE_CODE_OAUTH_TOKEN", "CANDOR_COMPANY_ANTHROPIC_API_KEY", "GEMINI_API_KEY", "SNEAKY_TOKEN"]) {
+    assert.equal(env[name], undefined, name);
+  }
+  assert.equal(env.ANTHROPIC_API_KEY, "sk-ant-api-user");
+  assert.equal(env.CAREER_OPS_ROOT, "/app/workspaces/u1");
+  assert.equal(env.HOME, "/app/workspaces/u1/.home");
+  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.CAREER_OPS_TRACKER_LOCK_TIMEOUT_MS, "5000", "a non-secret setting the route added is kept");
+});
+
+test("API keys are encrypted at rest and validated by shape", () => {
+  const env = { CANDOR_ENCRYPTION_KEY: "k".repeat(40) };
+  const stored = encryptSecret("sk-ant-api03-abcdefghijklmnopqrstuvwxyz", env);
+  assert.ok(!stored.includes("sk-ant"));
+  assert.equal(decryptSecret(stored, env), "sk-ant-api03-abcdefghijklmnopqrstuvwxyz");
+  assert.throws(() => decryptSecret(stored, { CANDOR_ENCRYPTION_KEY: "z".repeat(40) }));
+  assert.equal(apiKeyProblem("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"), null);
+  assert.match(apiKeyProblem("sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"), /subscription token/);
+  assert.ok(apiKeyProblem("hello"));
+});
+
+test("pricing: known models, dated ids, cache fields, unknown models at the highest price", () => {
+  assert.equal(pricesFor("claude-sonnet-5-5").input, 2);
+  assert.equal(pricesFor("claude-sonnet-5-5-20260101").input, 2);
+  assert.equal(pricesFor("something-new").input, 10);
+  const cost = costOf("claude-opus-5-5", {
+    input_tokens: 1_000_000,
+    output_tokens: 1_000_000,
+    cache_read_input_tokens: 1_000_000,
+    cache_creation_input_tokens: 1_000_000,
+  });
+  // 4 + 20 + 0.20 + 4*1.25
+  assert.equal(Number(cost.toFixed(4)), 29.2);
+});
+
+test("the stream meter keeps the final usage from message_start and message_delta", () => {
+  const meter = createStreamMeter();
+  meter.push('event: message_start\ndata: {"type":"message_start","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":100,"output_tokens":1}}}\n\n');
+  meter.push('event: message_delta\ndata: {"type":"message_delta","usage":{"output_t');
+  meter.push('okens":250}}\n\n');
+  assert.deepEqual(meter.result(), { model: "claude-sonnet-5-5", usage: { input_tokens: 100, output_tokens: 250 } });
+});
+
+test("the metering proxy swaps in the company key, meters usage and stops at the cap", async () => {
+  const seen = [];
+  const fakeFetch = async (url, init) => {
+    seen.push({ url, key: init.headers["x-api-key"], auth: init.headers.authorization });
+    const body = JSON.stringify({ model: "claude-sonnet-5-5", usage: { input_tokens: 500_000, output_tokens: 100_000 } });
+    return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const { port } = await ensureMeteringProxy({ companyKey: "sk-ant-api-company", fetchImpl: fakeFetch });
+  const recorded = [];
+  // $2 cap; each call costs 0.5*2 + 0.1*10 = $2.00
+  const token = registerRun({ userId: "u1", capUsd: 2, spentUsd: 0, onUsage: (u) => recorded.push(u.costUsd) });
+  const call = (path = "/v1/messages", key = token) =>
+    fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "x-api-key": key, "content-type": "application/json" }, body: "{}" });
+
+  const first = await call();
+  assert.equal(first.status, 200);
+  await first.text();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(seen[0].key, "sk-ant-api-company");
+  assert.equal(seen[0].url, "https://api.anthropic.com/v1/messages");
+  assert.deepEqual(recorded.map((c) => Number(c.toFixed(2))), [2]);
+
+  const second = await call();
+  assert.equal(second.status, 403, "cap reached");
+  assert.match(await second.text(), /allowance reached/);
+
+  assert.equal((await call("/v1/messages", "cvrun-wrong")).status, 401, "unknown token");
+  assert.equal((await call("/v1/files")).status, 403, "endpoint outside the allow list");
+
+  endRun(token);
+  assert.equal((await call()).status, 401, "token ends with the run");
+  assert.equal(seen.length, 1, "refused calls never reach Anthropic");
+});

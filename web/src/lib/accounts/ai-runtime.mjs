@@ -1,0 +1,217 @@
+// How a signed-in user's AI run is allowed to start, and what it may touch.
+//
+// prepareAiRun() (async, called by the route before it starts work) decides
+// whether the user may run AI at all and with which credentials: their own
+// Anthropic key, or the company key through the local metering proxy (the
+// agent only ever sees a one-run token). It also takes the single run slot:
+// one user run at a time, which keeps a 512 MB instance alive and means no
+// two users' agents are ever running side by side.
+//
+// tenantSpawn() (sync, called by spawnHeadlessCli for every agent launch)
+// applies it: a clean environment holding none of the server's secrets, the
+// user's own folder as home and data root, and — when the server runs as root,
+// as it does in the hosted container — a dedicated Linux user per account, so
+// the agent's file and shell tools can reach that user's folder and nothing
+// else. An agent launch for a user that wasn't prepared is refused.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, chmodSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { companyApiKey, isMultiUser } from "./config.mjs";
+import { accountsDbPath, openAccountsDb } from "./db.mjs";
+import { companySpendThisMonth, getApiKey, recordUsage } from "./keys.mjs";
+import { endRun, ensureMeteringProxy, registerRun } from "./metering-proxy.mjs";
+import { currentRequestStore, currentTenant, tenantForCurrentRequest } from "./tenant.mjs";
+
+export class AiAccessError extends Error {
+  constructor(message, { status = 402, code = "ai-access-required" } = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const OS_UID_BASE = 20000;
+// Run kinds that edit the shared job-board configuration (and get a shell): admin only.
+const USER_BLOCKED_KINDS = new Set(["fix-portal"]);
+const pending = new WeakMap();
+let activeUserRuns = 0;
+
+function maxUserRuns(env) {
+  const n = Number(env.CANDOR_MAX_CONCURRENT_USER_RUNS);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
+
+/**
+ * Decide whether the current request may start an AI run. Returns null for the
+ * owner (and whenever multi-user mode is off): owner runs are unchanged.
+ */
+export async function prepareAiRun({ adminRoot, kind = "", env = process.env }) {
+  if (!isMultiUser(env)) return null;
+  const tenant = currentTenant(adminRoot, env);
+  if (tenant.kind === "owner") return null;
+  if (tenant.kind !== "user") throw new AiAccessError("Sign in to run this.", { status: 401, code: "sign-in" });
+
+  if (USER_BLOCKED_KINDS.has(kind)) {
+    throw new AiAccessError("This action is available to the administrator only.", { status: 403, code: "admin-only" });
+  }
+  const user = tenant.user;
+  const db = openAccountsDb(accountsDbPath(adminRoot, env));
+  const ownKey = getApiKey(db, user.id, env);
+  let runEnv;
+  let runToken = null;
+
+  if (ownKey) {
+    runEnv = { ANTHROPIC_API_KEY: ownKey };
+  } else if (user.plan === "company") {
+    const companyKey = companyApiKey(env);
+    if (!companyKey) {
+      throw new AiAccessError("The company plan isn't available right now. Add your own API key on the AI access page, or contact the administrator.", { code: "company-unavailable" });
+    }
+    const cap = Number(user.monthly_cap_usd) || 0;
+    const spent = companySpendThisMonth(db, user.id);
+    if (spent >= cap) {
+      throw new AiAccessError(`You've used this month's $${cap.toFixed(2)} AI allowance. Add your own API key, or ask the administrator to raise your cap.`, { code: "cap-reached" });
+    }
+    const { port } = await ensureMeteringProxy({ companyKey });
+    runToken = registerRun({
+      userId: user.id,
+      capUsd: cap,
+      spentUsd: spent,
+      onUsage: ({ usage, costUsd }) =>
+        recordUsage(db, {
+          userId: user.id,
+          source: "company",
+          kind,
+          inputTokens: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0),
+          outputTokens: usage.output_tokens || 0,
+          costUsd,
+        }),
+    });
+    runEnv = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: runToken };
+  } else {
+    throw new AiAccessError("To run AI evaluations, add your own Anthropic API key or request the company plan on the AI access page.");
+  }
+
+  if (activeUserRuns >= maxUserRuns(env)) {
+    if (runToken) endRun(runToken);
+    throw new AiAccessError("Another AI run is in progress on the server. Please try again in a minute or two.", { status: 429, code: "busy" });
+  }
+  activeUserRuns += 1;
+
+  const launch = {
+    tenant,
+    db,
+    env: runEnv,
+    spawned: false,
+    released: false,
+    release() {
+      if (this.released) return;
+      this.released = true;
+      clearTimeout(this.timer);
+      activeUserRuns -= 1;
+      if (runToken) endRun(runToken);
+    },
+  };
+  // A route that prepares but then fails before spawning must not hold the slot.
+  launch.timer = setTimeout(() => {
+    if (!launch.spawned) launch.release();
+  }, 60_000);
+  launch.timer.unref?.();
+  const store = currentRequestStore();
+  if (store) pending.set(store, launch);
+  return launch;
+}
+
+// Only what a CLI agent needs to start. Everything else in the server's
+// environment (session and encryption secrets, the data-repo token, the
+// owner's Claude token, SMTP and company keys) stays out.
+const PASS_THROUGH = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "NODE_ENV", "PLAYWRIGHT_BROWSERS_PATH", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASS|PAT|CREDENTIAL|COOKIE|SESSION|AUTH)/i;
+
+/** The environment a user's agent gets. Pure, for tests. */
+export function tenantEnv({ root, runEnv, callerEnv = {}, serverEnv = process.env }) {
+  const home = join(root, ".home");
+  const env = {};
+  for (const name of PASS_THROUGH) if (serverEnv[name] !== undefined) env[name] = serverEnv[name];
+  // Settings the calling route added on purpose (not inherited), minus anything secret-looking.
+  for (const [name, value] of Object.entries(callerEnv || {})) {
+    if (value === undefined || serverEnv[name] === value || SECRET_NAME.test(name)) continue;
+    env[name] = value;
+  }
+  return {
+    ...env,
+    HOME: home,
+    TMPDIR: join(home, "tmp"),
+    CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    CAREER_OPS_ROOT: root,
+    CAREER_OPS_DATA_DIR: root,
+    DISABLE_AUTOUPDATER: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    ...runEnv,
+  };
+}
+
+function osUserFor(db, user) {
+  let uid = user.os_uid;
+  if (!uid) {
+    const row = db.prepare("SELECT MAX(os_uid) AS m FROM users").get();
+    uid = Math.max(OS_UID_BASE, Number(row?.m ?? 0) + 1);
+    db.prepare("UPDATE users SET os_uid = ? WHERE id = ? AND os_uid IS NULL").run(uid, user.id);
+    uid = db.prepare("SELECT os_uid FROM users WHERE id = ?").get(user.id).os_uid;
+  }
+  const name = `cv${uid}`;
+  // The container's /etc/passwd resets on every restart, so (re)create the account on demand.
+  if (spawnSync("getent", ["passwd", String(uid)]).status !== 0) {
+    spawnSync("groupadd", ["-g", String(uid), name]);
+    const made = spawnSync("useradd", ["-M", "-u", String(uid), "-g", String(uid), "-s", "/usr/sbin/nologin", name]);
+    if (made.status !== 0) throw new Error(`could not create an isolated user for this run: ${made.stderr}`);
+  }
+  return uid;
+}
+
+/**
+ * Rewrite spawn options for the current request. Owner and single-user runs
+ * pass through unchanged.
+ * @returns {{options: object, onSpawn: ((child: any) => void) | null}}
+ */
+export function tenantSpawn(options, fencing, env = process.env) {
+  if (!isMultiUser(env)) return { options, onSpawn: null };
+  const tenant = tenantForCurrentRequest();
+  if (tenant?.kind === "owner") return { options, onSpawn: null };
+  const store = currentRequestStore();
+  const launch = store ? pending.get(store) : null;
+  if (!tenant || tenant.kind !== "user" || !launch || launch.spawned || launch.released) {
+    throw new AiAccessError("This AI run wasn't authorised. Reload the page and try again.", { status: 403, code: "not-prepared" });
+  }
+  if (fencing?.cliId !== "claude") {
+    throw new AiAccessError("Only Claude runs are available on your account.", { status: 400, code: "cli-not-allowed" });
+  }
+
+  const root = tenant.root;
+  const childEnv = tenantEnv({ root, runEnv: launch.env, callerEnv: options?.env, serverEnv: env });
+  for (const dir of [childEnv.HOME, childEnv.TMPDIR, childEnv.CLAUDE_CONFIG_DIR]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const next = { ...options, cwd: root, env: childEnv };
+
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  if (isRoot && env.CANDOR_ISOLATE_RUNS !== "0") {
+    const uid = osUserFor(launch.db, tenant.user);
+    // Only this account may enter its folder; the workspaces folder can be passed
+    // through but not listed, so one user can't discover another's folder name.
+    chmodSync(dirname(root), 0o711);
+    const owned = spawnSync("chown", ["-R", `${uid}:${uid}`, root]);
+    if (owned.status !== 0) throw new Error(`could not hand the workspace to the run user: ${owned.stderr}`);
+    chmodSync(root, 0o700);
+    next.uid = uid;
+    next.gid = uid;
+  }
+
+  launch.spawned = true;
+  return {
+    options: next,
+    onSpawn(child) {
+      const done = () => launch.release();
+      child.once("close", done);
+      child.once("error", done);
+    },
+  };
+}
