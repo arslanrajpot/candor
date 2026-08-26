@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
-import { careerOpsRoot, rootScript, findReportFile } from "@/lib/career-ops";
+import { careerOpsRoot, rootScript, findReportFile, scriptEnv } from "@/lib/career-ops";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +29,7 @@ export async function GET(req: Request) {
     execFile(
       "node",
       [script, file, "--json"],
-      { cwd: careerOpsRoot(), timeout: 20_000, maxBuffer: 4 << 20 },
+      { cwd: careerOpsRoot(), env: scriptEnv(), timeout: 20_000, maxBuffer: 4 << 20 },
       (err, out, errOut) => resolve({ stdout: out || "", stderr: errOut || "", failed: Boolean(err) }),
     );
   });

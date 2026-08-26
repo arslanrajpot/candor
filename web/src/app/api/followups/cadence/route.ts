@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import * as yaml from "js-yaml";
-import { careerOpsRoot, rootScript } from "@/lib/career-ops";
+import { careerOpsRoot, rootScript, scriptEnv } from "@/lib/career-ops";
 import { atomicWriteWithBackup } from "@/lib/core/safe-write";
 import { getProfilePath } from "@/lib/core/profile-path.mjs";
 import { isMapping } from "@/lib/portals-config.mjs";
@@ -45,7 +45,7 @@ async function readCoreDefaults(): Promise<Partial<Record<ProfileCadenceKey, num
   const stdout = await new Promise<string>((resolve) => {
     // process.execPath + windowsHide: see api/doctor/route.ts — a stale inherited
     // console kills every child with 0xC0000142 on Windows; never inherit one.
-    execFile(process.execPath, [script, "--json"], { cwd: careerOpsRoot(), timeout: 12_000, windowsHide: true }, (_e, out) =>
+    execFile(process.execPath, [script, "--json"], { cwd: careerOpsRoot(), env: scriptEnv(), timeout: 12_000, windowsHide: true }, (_e, out) =>
       resolve(out || ""),
     );
   });

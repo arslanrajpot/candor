@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { careerOpsRoot, rootScript } from "@/lib/career-ops";
+import { careerOpsRoot, rootScript, scriptEnv } from "@/lib/career-ops";
 import type { DiscoveredOffer } from "./scan";
 import { pipelineWriterResult } from "./pipeline-writer-result.mjs";
 
@@ -68,7 +68,7 @@ process.stdin.on("end", async () => {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
       cwd: careerOpsRoot(),
-      env: process.env,
+      env: scriptEnv(),
     });
     let out = "";
     let err = "";

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { careerOpsRoot, rootScript } from "@/lib/career-ops";
+import { careerOpsRoot, rootScript, scriptEnv } from "@/lib/career-ops";
 
 const CORE_CLI_TIMEOUT_MS = 30_000;
 
@@ -35,7 +35,7 @@ export function runCoreCli(script: string, args: string[]): Promise<CliResult> {
       {
         cwd: careerOpsRoot(),
         timeout: CORE_CLI_TIMEOUT_MS,
-        env: { ...process.env, ...boundedLockWait() },
+        env: scriptEnv(boundedLockWait()),
       },
       (err, stdout, stderr) => {
         // execFile reports three different things through one error object: a
