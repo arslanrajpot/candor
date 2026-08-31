@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { buildConversationContext } from "@/lib/assistant-history.mjs";
 import { spawnHeadlessCli } from "@/lib/spawn-cli.mjs";
+import { aiErrorResponse, authorizeAiRun } from "@/lib/accounts/server";
 import { cliSubstitutionNotice, cliUnavailableError, resolveCliOrFallback } from "@/lib/clis";
 import { careerOpsRoot, readMemory, doctorState, rootScript } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
@@ -48,7 +49,9 @@ export async function POST(req: Request) {
     return new Response(JSON.stringify({ error: "message and cliId required" }), { status: 400 });
   }
 
-  const resolved = resolveCliOrFallback(requestedCliId);
+  const ai = await authorizeAiRun("assistant");
+  if (ai instanceof Response) return ai;
+  const resolved = resolveCliOrFallback(ai.forceClaude ? "claude" : requestedCliId);
   if (!resolved) {
     return new Response(JSON.stringify(cliUnavailableError(requestedCliId)), {
       status: 404,
@@ -135,7 +138,7 @@ export async function POST(req: Request) {
     // Fencing refuses an argv that contradicts the capability record. Report it
     // in this route's own error shape rather than letting the throw escape POST
     // as an unhandled rejection and an unstructured 500.
-    return Response.json({ error: e instanceof Error ? e.message : "failed to start the CLI" }, { status: 500 });
+    return aiErrorResponse(e);
   }
 
   const encoder = new TextEncoder();

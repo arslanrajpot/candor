@@ -1,9 +1,10 @@
 import { spawnHeadlessCli } from "@/lib/spawn-cli.mjs";
+import { aiErrorResponse, authorizeAiRun } from "@/lib/accounts/server";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cliSubstitutionNotice, cliUnavailableError, resolveCliOrFallback, type CliResolution } from "@/lib/clis";
-import { careerOpsRoot } from "@/lib/career-ops";
+import { careerOpsRoot, codeRoot } from "@/lib/career-ops";
 import { CAPS } from "@/lib/worker-capabilities.mjs";
 import { scopeFrom } from "@/lib/claude-invocation.mjs";
 import { fencingReport } from "@/lib/cli-fencing.mjs";
@@ -27,7 +28,7 @@ export const maxDuration = 300;
 // (exactly how the explore route handles a missing discover.md).
 function readCanonicalMode(): string | null {
   try {
-    return fs.readFileSync(path.join(careerOpsRoot(), "modes", "cv-ingest.md"), "utf8");
+    return fs.readFileSync(path.join(codeRoot(), "modes", "cv-ingest.md"), "utf8");
   } catch {
     return null;
   }
@@ -66,6 +67,9 @@ const TEXT_SRC = (t: string) => `SOURCE (the user's CV, pasted as text — conve
 const FILE_SRC = (p: string) => `SOURCE: the user's CV is the file at this local path — READ it with your file/Read tool, then convert it:\n${p}`;
 
 export async function POST(req: Request) {
+  // Multi-user mode: needs the user's own key or the company plan; Claude only.
+  const ai = await authorizeAiRun("cv-ingest");
+  if (ai instanceof Response) return ai;
   const ctype = req.headers.get("content-type") || "";
   let cliId = "";
   let promptSource = "";
@@ -75,13 +79,13 @@ export async function POST(req: Request) {
   try {
     if (ctype.includes("application/json")) {
       const body = (await req.json()) as { text?: string; cliId?: string };
-      cliId = body.cliId || "";
+      cliId = ai.forceClaude ? "claude" : body.cliId || "";
       const text = (body.text || "").trim();
       if (!text) return Response.json({ error: "empty cv text" }, { status: 400 });
       promptSource = TEXT_SRC(text);
     } else if (ctype.includes("multipart/form-data")) {
       const form = await req.formData();
-      cliId = String(form.get("cliId") || "");
+      cliId = ai.forceClaude ? "claude" : String(form.get("cliId") || "");
       const file = form.get("file");
       if (!(file instanceof File)) return Response.json({ error: "no file" }, { status: 400 });
       // Resolve first: if no CLI can run, that is the error to show, not the PDF
@@ -96,7 +100,11 @@ export async function POST(req: Request) {
         return Response.json({ error: "PDF upload needs Claude Code — paste your CV text instead." }, { status: 400 });
       }
       const ext = (file.name.match(/\.[a-z0-9]+$/i)?.[0] || ".pdf").toLowerCase();
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "career-ops-cv-"));
+      // A signed-in user's run can only read inside their own folder, so their
+      // upload goes there (removed after the run, like the system temp file).
+      const tmpBase = ai.forceClaude ? path.join(careerOpsRoot(), ".home", "tmp") : os.tmpdir();
+      fs.mkdirSync(tmpBase, { recursive: true, mode: 0o700 });
+      const dir = fs.mkdtempSync(path.join(tmpBase, "career-ops-cv-"));
       tempFile = path.join(dir, `cv${ext}`); // outside the repo, basename-only
       fs.writeFileSync(tempFile, Buffer.from(await file.arrayBuffer()), { mode: 0o600 }); // PII → owner-only
       promptSource = FILE_SRC(tempFile);
@@ -150,7 +158,7 @@ export async function POST(req: Request) {
     );
   } catch (e) {
     if (tempFile) cleanupTemp(tempFile); // never leak the CV temp if spawn throws sync
-    return Response.json({ error: e instanceof Error ? e.message : "failed to start the CLI" }, { status: 500 });
+    return aiErrorResponse(e);
   }
 
   const encoder = new TextEncoder();

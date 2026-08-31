@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { fenceArgs } from "./cli-fencing.mjs";
 import { prepareCliLaunch } from "./cli-launch.mjs";
+import { tenantSpawn } from "./accounts/ai-runtime.mjs";
 
 // Plain .mjs (same pattern as tracker-table.mjs/clean-chips.mjs) so
 // tests/lib/spawn-cli.test.mjs can import it directly under Node. Import it with the
@@ -68,7 +69,12 @@ export function spawnHeadlessCli(binPath, args, options, fencing) {
   // output at all; the same spawn with windowsHide (CREATE_NO_WINDOW) succeeds.
   // Nothing spawned here needs a console, so never inherit one. Set after the
   // caller's options so no caller can opt back in. No-op on POSIX (#3809).
-  const child = spawn(launch.command, launch.args, { ...options, windowsHide: true });
+  // Multi-user mode: a signed-in user's agent runs with their own credentials,
+  // a clean environment and (when the server is root) its own Linux user — or
+  // is refused. Owner runs and single-user installs pass through unchanged.
+  const tenant = tenantSpawn(options, fencing);
+  const child = spawn(launch.command, launch.args, { ...tenant.options, windowsHide: true });
+  tenant.onSpawn?.(child);
   child.stdin?.end();
   return child;
 }

@@ -27,6 +27,7 @@ import { profileRef } from "@/lib/core/profile-path.mjs";
 import { acquireTrackerWrite, releaseTrackerWrite, acquireInFlightRun, releaseInFlightRun } from "@/lib/core/run-registry";
 import { createRunFinalizer } from "@/lib/run-finalizer.mjs";
 import { readJsonObject } from "@/lib/json-body";
+import { aiErrorResponse, authorizeAiRun } from "@/lib/accounts/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -58,7 +59,14 @@ export async function POST(req: Request) {
   const releaseInFlight = () => {
     if (costsMoney) releaseInFlightRun(kind, input);
   };
-  const resolved = resolveCliOrFallback(requestedCliId);
+  // Multi-user mode: a signed-in user needs their own key or the company plan,
+  // and runs Claude only. No-op for the owner and for single-user installs.
+  const ai = await authorizeAiRun(kind);
+  if (ai instanceof Response) {
+    releaseInFlight();
+    return ai;
+  }
+  const resolved = resolveCliOrFallback(ai.forceClaude ? "claude" : requestedCliId);
   if (!resolved) {
     releaseInFlight();
     return new Response(JSON.stringify(cliUnavailableError(requestedCliId)), {
@@ -235,10 +243,7 @@ export async function POST(req: Request) {
     // a refused argv would take the tracker down with it.
     if (writeToken !== null) releaseTrackerWrite(writeToken);
     releaseInFlight();
-    return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "failed to start the CLI" }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
-    );
+    return aiErrorResponse(e);
   }
   // Decode once on the stream, not per chunk. Buffer#toString() decodes each chunk
   // independently, so a chunk boundary falling inside a multi-byte UTF-8 sequence
