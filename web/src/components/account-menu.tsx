@@ -14,12 +14,15 @@ export function AccountMenu({
   initials,
   plan,
   canSignOut,
+  multiUser,
   className,
 }: {
   name: string;
   initials: string;
   plan: string;
   canSignOut: boolean;
+  multiUser?: boolean;
+  isAdmin?: boolean;
   className?: string;
 }) {
   const [signingOut, setSigningOut] = useState(false);
@@ -27,7 +30,8 @@ export function AccountMenu({
   async function signOut() {
     setSigningOut(true);
     try {
-      await fetch("/api/dashboard-session", { method: "DELETE" });
+      if (multiUser) await fetch("/api/account/logout", { method: "POST" });
+      else await fetch("/api/dashboard-session", { method: "DELETE" });
     } finally {
       // Hard navigation: drop every client-side cache of the signed-in app.
       window.location.href = "/welcome";
@@ -37,7 +41,7 @@ export function AccountMenu({
   return (
     <div className={cn("flex items-center gap-1 rounded-xl border border-border bg-surface/50 p-1.5", className)}>
       <Link
-        href="/config"
+        href={multiUser ? "/account" : "/config"}
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 transition-colors hover:bg-surface-hover max-sm:min-h-[44px]"
         aria-label={`${name} — settings`}
       >
@@ -49,7 +53,7 @@ export function AccountMenu({
         </span>
         <span className="min-w-0 leading-tight">
           <span className="block truncate text-sm font-medium text-foreground">{name}</span>
-          <span className="block truncate text-[11px] text-faint">{plan} plan</span>
+          <span className="block truncate text-[11px] text-faint">{plan}</span>
         </span>
       </Link>
       {canSignOut && (

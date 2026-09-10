@@ -153,7 +153,7 @@ export function MobileNav({ followupsEnabled, account }: { followupsEnabled: boo
         </div>
 
         <nav className="flex flex-col gap-1 px-3">
-          {visibleNavItems(followupsEnabled).map(({ href, label, icon: Icon, chip }) => {
+          {visibleNavItems(followupsEnabled, account).map(({ href, label, icon: Icon, chip }) => {
             const active = isActivePath(href, pathname);
             return (
               <Link
@@ -184,7 +184,7 @@ export function MobileNav({ followupsEnabled, account }: { followupsEnabled: boo
 
         <div className="co-msafe mt-auto space-y-3 border-t border-border px-4 pt-4">
           <AccountMenu {...account} />
-          <UsageMeter />
+          {!account.multiUser || account.isAdmin ? <UsageMeter /> : null}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className={`${instrumentSerif.className} text-sm text-faint`}>local-first · v0</span>

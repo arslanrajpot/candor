@@ -6,6 +6,34 @@ import { RouteProgressHost } from "@/components/route-progress-host";
 import { ThemeProvider } from "@/components/theme-provider";
 import { readFollowupsEnabled } from "@/lib/followups-server";
 import { currentOwner, initialsOf } from "@/lib/owner";
+import { isMultiUser } from "@/lib/accounts/config.mjs";
+import { accountsDb, currentAccount } from "@/lib/accounts/server";
+import { apiKeyInfo } from "@/lib/accounts/keys.mjs";
+import { planLabel } from "@/lib/accounts/plan.mjs";
+import type { ShellAccount } from "@/components/app-shell";
+
+function shellAccount(): ShellAccount {
+  if (isMultiUser()) {
+    const user = currentAccount();
+    const name = user?.name || user?.email || "Guest";
+    return {
+      name,
+      initials: initialsOf(name),
+      plan: user ? planLabel(user, Boolean(apiKeyInfo(accountsDb(), user.id))) : "",
+      canSignOut: Boolean(user),
+      multiUser: true,
+      isAdmin: user?.role === "admin",
+    };
+  }
+  const owner = currentOwner();
+  return {
+    name: owner.name,
+    initials: initialsOf(owner.name),
+    plan: owner.plan,
+    // Sign-out only means something when the password gate issues sessions.
+    canSignOut: Boolean(process.env.CAREER_OPS_DASHBOARD_PASSWORD_HASH && process.env.CAREER_OPS_DASHBOARD_SESSION_SECRET),
+  };
+}
 import { BRAND } from "@/lib/brand";
 import "./globals.css";
 
@@ -34,14 +62,7 @@ const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem('career-ops:the
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   await connection();
   const followupsEnabled = readFollowupsEnabled();
-  const owner = currentOwner();
-  const account = {
-    name: owner.name,
-    initials: initialsOf(owner.name),
-    plan: owner.plan,
-    // Sign-out only means something when the password gate issues sessions.
-    canSignOut: Boolean(process.env.CAREER_OPS_DASHBOARD_PASSWORD_HASH && process.env.CAREER_OPS_DASHBOARD_SESSION_SECRET),
-  };
+  const account = shellAccount();
   return (
     <html
       lang="en"

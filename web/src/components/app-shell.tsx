@@ -22,7 +22,15 @@ import { BRAND } from "@/lib/brand";
 import { isPublicPage } from "@/lib/public-routes.mjs";
 import { visibleNavItems, isActivePath } from "@/lib/nav-items";
 
-export type ShellAccount = { name: string; initials: string; plan: string; canSignOut: boolean };
+export type ShellAccount = {
+  name: string;
+  initials: string;
+  plan: string;
+  canSignOut: boolean;
+  /** Multi-user mode: who is signed in decides the nav and what the sidebar shows. */
+  multiUser?: boolean;
+  isAdmin?: boolean;
+};
 
 export function AppShell({
   children,
@@ -53,7 +61,7 @@ export function AppShell({
             </span>
           </Link>
           <nav className="flex flex-col gap-1">
-            {visibleNavItems(followupsEnabled).map(({ href, label, icon: Icon, chip }) => {
+            {visibleNavItems(followupsEnabled, account).map(({ href, label, icon: Icon, chip }) => {
               const active = isActivePath(href, pathname);
               return (
                 <Link
@@ -82,7 +90,8 @@ export function AppShell({
 
           <div className="mt-auto space-y-3 pb-16 pt-4">
             <AccountMenu {...account} />
-            <UsageMeter />
+            {/* The meter shows the server's own Claude subscription windows: the owner's business only. */}
+            {!account.multiUser || account.isAdmin ? <UsageMeter /> : null}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between px-1">
                 <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">Appearance</span>

@@ -17,9 +17,9 @@ export function currentOwner(): Owner {
       | undefined;
     const name = typeof profile?.candidate?.full_name === "string" ? profile.candidate.full_name.trim() : "";
     const email = typeof profile?.candidate?.email === "string" ? profile.candidate.email.trim() : "";
-    return { name: name || "You", email: email || null, plan: "Personal" };
+    return { name: name || "You", email: email || null, plan: "Personal plan" };
   } catch {
-    return { name: "You", email: null, plan: "Personal" };
+    return { name: "You", email: null, plan: "Personal plan" };
   }
 }
 
