@@ -162,7 +162,8 @@ Set these on the Render service (all are listed in `render.yaml`):
 | `CANDOR_SESSION_SECRET` | `openssl rand -hex 32`. Changing it signs everyone out. |
 | `CANDOR_ENCRYPTION_KEY` | `openssl rand -base64 32`. Encrypts users' saved API keys; never change it afterwards. |
 | `CANDOR_PUBLIC_URL` | The service's https address, used in email links. |
-| `CANDOR_SMTP_USER` / `CANDOR_SMTP_PASS` | A Gmail address and app password for confirmation and reset emails. Without them links are only written to the server log. |
+| `CANDOR_BREVO_API_KEY` + `CANDOR_MAIL_FROM` | Confirmation and reset emails through Brevo's API (free, 300 a day). `CANDOR_MAIL_FROM` is the sender address you verified in Brevo. **Use this on Render's free plan, which blocks SMTP.** `CANDOR_RESEND_API_KEY` works the same way. |
+| `CANDOR_SMTP_USER` / `CANDOR_SMTP_PASS` | Gmail SMTP instead, for paid Render instances or other hosts. If no email is configured, or sending fails, the link is written to the server log. |
 | `CANDOR_COMPANY_ANTHROPIC_API_KEY` | Optional. Pays for users on the company plan. |
 | `CANDOR_DEFAULT_MONTHLY_CAP_USD` | Default monthly allowance when granting the company plan (default 10). |
 

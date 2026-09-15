@@ -1,7 +1,13 @@
-// Account emails (verification, password reset). Gmail SMTP, same transport as
-// RoleScore's mailer; CANDOR_SMTP_* first, falling back to the ROLESCORE_SMTP_*
-// values an install may already have. Without SMTP configured the link is
-// logged on the server instead of sent, so local development still works.
+// Account emails (verification, password reset).
+//
+// Transports, first configured wins:
+//   1. Brevo's HTTP API   (CANDOR_BREVO_API_KEY + CANDOR_MAIL_FROM)
+//   2. Resend's HTTP API  (CANDOR_RESEND_API_KEY + CANDOR_MAIL_FROM)
+//   3. Gmail SMTP         (CANDOR_SMTP_USER / CANDOR_SMTP_PASS, or ROLESCORE_SMTP_*)
+// HTTP APIs come first because Render's free plan blocks outbound SMTP
+// (ports 25, 465 and 587), so SMTP only works on paid or other hosts. When
+// nothing is configured, or sending fails, the link is written to the server
+// log so the administrator can still finish signing up.
 import nodemailer from "nodemailer";
 import { BRAND_NAME } from "./brand.mjs";
 
@@ -15,31 +21,67 @@ function getTransporter() {
   if (transporter !== undefined) return transporter;
   const user = smtpUser();
   const pass = process.env.CANDOR_SMTP_PASS || process.env.ROLESCORE_SMTP_PASS;
-  transporter = user && pass ? nodemailer.createTransport({ service: "gmail", auth: { user, pass } }) : null;
+  transporter = user && pass ? nodemailer.createTransport({ service: "gmail", auth: { user, pass }, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 }) : null;
   return transporter;
 }
 
+function httpProvider(env = process.env) {
+  const from = String(env.CANDOR_MAIL_FROM || "").trim();
+  if (env.CANDOR_BREVO_API_KEY && from) return { kind: "brevo", key: env.CANDOR_BREVO_API_KEY, from };
+  if (env.CANDOR_RESEND_API_KEY && from) return { kind: "resend", key: env.CANDOR_RESEND_API_KEY, from };
+  return null;
+}
+
 export function isEmailConfigured() {
-  return Boolean(getTransporter());
+  return Boolean(httpProvider() || getTransporter());
+}
+
+/** Send through Brevo's or Resend's HTTP API. Exported for tests. */
+export async function sendViaHttp(provider, { to, subject, text, html }, fetchImpl = fetch) {
+  const fromName = BRAND_NAME;
+  const req =
+    provider.kind === "brevo"
+      ? {
+          url: "https://api.brevo.com/v3/smtp/email",
+          headers: { "api-key": provider.key, "content-type": "application/json", accept: "application/json" },
+          body: { sender: { name: fromName, email: provider.from }, to: [{ email: to }], subject, textContent: text, htmlContent: html },
+        }
+      : {
+          url: "https://api.resend.com/emails",
+          headers: { Authorization: `Bearer ${provider.key}`, "content-type": "application/json" },
+          body: { from: `${fromName} <${provider.from}>`, to: [to], subject, text, html },
+        };
+  const res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => "")).slice(0, 300);
+    throw new Error(`${provider.kind} refused the email (status ${res.status}): ${detail}`);
+  }
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 async function send(to, subject, intro, link, footer) {
-  const t = getTransporter();
-  if (!t) {
-    console.warn(`[accounts] SMTP is not configured — "${subject}" for ${to} was NOT emailed. Link:\n  ${link}`);
+  const text = `${intro}\n\n${link}\n\n${footer}`;
+  const html = `<p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p style="color:#666">${escapeHtml(footer)}</p>`;
+  const http = httpProvider();
+  const t = http ? null : getTransporter();
+  if (!http && !t) {
+    console.warn(`[accounts] email is not configured — "${subject}" for ${to} was NOT emailed. Link:\n  ${link}`);
     return { sent: false };
   }
-  const from = process.env.CANDOR_SMTP_FROM || smtpUser();
-  await t.sendMail({
-    from: `${BRAND_NAME} <${from}>`,
-    to,
-    subject,
-    text: `${intro}\n\n${link}\n\n${footer}`,
-    html: `<p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p style="color:#666">${escapeHtml(footer)}</p>`,
-  });
-  return { sent: true };
+  try {
+    if (http) {
+      await sendViaHttp(http, { to, subject, text, html });
+    } else {
+      const from = process.env.CANDOR_SMTP_FROM || smtpUser();
+      await t.sendMail({ from: `${BRAND_NAME} <${from}>`, to, subject, text, html });
+    }
+    return { sent: true };
+  } catch (err) {
+    // Log the link too, so a misconfigured mailer can't lock the administrator out.
+    console.error(`[accounts] sending "${subject}" to ${to} failed: ${err?.message}. Link:\n  ${link}`);
+    throw err;
+  }
 }
 
 export function sendVerificationEmail(to, link) {

@@ -6,6 +6,7 @@ import { tenantEnv } from "../../src/lib/accounts/ai-runtime.mjs";
 import { costOf, pricesFor } from "../../src/lib/accounts/pricing.mjs";
 import { createStreamMeter, endRun, ensureMeteringProxy, registerRun } from "../../src/lib/accounts/metering-proxy.mjs";
 import { apiKeyProblem, decryptSecret, encryptSecret } from "../../src/lib/accounts/keys.mjs";
+import { sendViaHttp } from "../../src/lib/accounts/mailer.mjs";
 
 const SERVER_ENV = {
   PATH: "/usr/bin",
@@ -101,4 +102,25 @@ test("the metering proxy swaps in the company key, meters usage and stops at the
   endRun(token);
   assert.equal((await call()).status, 401, "token ends with the run");
   assert.equal(seen.length, 1, "refused calls never reach Anthropic");
+});
+
+test("account emails can go through Brevo or Resend's HTTP API (Render's free plan blocks SMTP)", async () => {
+  const calls = [];
+  const fake = async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return new Response("{}", { status: 201 });
+  };
+  const mail = { to: "user@example.com", subject: "Confirm", text: "t", html: "<p>t</p>" };
+  await sendViaHttp({ kind: "brevo", key: "xkeysib-1", from: "me@gmail.com" }, mail, fake);
+  await sendViaHttp({ kind: "resend", key: "re_1", from: "me@example.com" }, mail, fake);
+  assert.equal(calls[0].url, "https://api.brevo.com/v3/smtp/email");
+  assert.equal(calls[0].headers["api-key"], "xkeysib-1");
+  assert.deepEqual(calls[0].body.to, [{ email: "user@example.com" }]);
+  assert.equal(calls[0].body.sender.email, "me@gmail.com");
+  assert.equal(calls[1].url, "https://api.resend.com/emails");
+  assert.equal(calls[1].headers.Authorization, "Bearer re_1");
+  await assert.rejects(
+    sendViaHttp({ kind: "brevo", key: "bad", from: "me@gmail.com" }, mail, async () => new Response("unauthorized", { status: 401 })),
+    /brevo refused the email \(status 401\)/,
+  );
 });

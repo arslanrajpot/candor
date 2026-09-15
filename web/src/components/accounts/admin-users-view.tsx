@@ -81,7 +81,7 @@ export function AdminUsersView({
           {!emailConfigured && (
             <p className="flex gap-2">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden="true" />
-              Email isn&apos;t configured (CANDOR_SMTP_USER / CANDOR_SMTP_PASS): confirmation and reset links are only written to the server log.
+              Email isn&apos;t configured. Set CANDOR_BREVO_API_KEY and CANDOR_MAIL_FROM (Render&apos;s free plan blocks SMTP). Until then, confirmation and reset links are only written to the server log.
             </p>
           )}
         </div>

@@ -68,7 +68,14 @@ services:
       # The https://… address emails link to (e.g. this service's onrender.com URL).
       - key: CANDOR_PUBLIC_URL
         sync: false
-      # Gmail address + app password for confirmation and reset emails.
+      # Confirmation and reset emails. Render's FREE plan blocks SMTP, so use an
+      # email API there: a Brevo API key (free, 300 emails/day) plus the sender
+      # address you verified in Brevo. (CANDOR_RESEND_API_KEY works the same way.)
+      - key: CANDOR_BREVO_API_KEY
+        sync: false
+      - key: CANDOR_MAIL_FROM
+        sync: false
+      # Gmail SMTP instead: only on a paid Render instance or another host.
       - key: CANDOR_SMTP_USER
         sync: false
       - key: CANDOR_SMTP_PASS
