@@ -6,6 +6,7 @@ import { HeroGlow } from "@/components/hero-glow";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { instrumentSerif } from "@/lib/fonts";
 import { BRAND } from "@/lib/brand";
+import { isMultiUser } from "@/lib/accounts/config.mjs";
 
 // Public product page — what a signed-out visitor sees at "/". Copy describes
 // what the product actually does today; it makes no claims about pricing,
@@ -41,7 +42,13 @@ const STEPS = [
   { n: "03", title: "Review and apply", body: "Open a role, read the verdict, check the drafts, and send it yourself." },
 ] as const;
 
+// Read per request: whether this server runs in multi-user mode is an env
+// setting, and a page prerendered at build time would freeze the build's value.
+export const dynamic = "force-dynamic";
+
 export default function WelcomePage() {
+  const multiUser = isMultiUser();
+  const signInHref = multiUser ? "/sign-in" : "/dashboard-login";
   return (
     <div className="relative min-h-screen overflow-hidden bg-background">
       <header className="relative z-10 mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
@@ -52,7 +59,7 @@ export default function WelcomePage() {
         <div className="flex items-center gap-1.5">
           <ThemeToggle />
           <Link
-            href="/dashboard-login"
+            href={signInHref}
             className="inline-flex items-center rounded-full border border-border bg-surface/60 px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover max-sm:min-h-[44px]"
           >
             Sign in
@@ -73,10 +80,10 @@ export default function WelcomePage() {
           <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-muted md:text-lg">{BRAND.description}</p>
           <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
             <Link
-              href="/dashboard-login"
+              href={multiUser ? "/sign-up" : signInHref}
               className="inline-flex items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-medium text-brand-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-brand-200 hover:shadow-md max-sm:min-h-[44px]"
             >
-              Open your dashboard <ArrowRight className="size-4" />
+              {multiUser ? "Create a free account" : "Open your dashboard"} <ArrowRight className="size-4" />
             </Link>
             <a
               href="#how-it-works"
@@ -134,10 +141,10 @@ export default function WelcomePage() {
             </div>
           </div>
           <Link
-            href="/dashboard-login"
+            href={multiUser ? "/sign-up" : signInHref}
             className="inline-flex shrink-0 items-center gap-2 rounded-full bg-brand px-6 py-3 text-sm font-medium text-brand-foreground transition-colors hover:bg-brand-200 max-sm:min-h-[44px]"
           >
-            Sign in <ArrowRight className="size-4" />
+            {multiUser ? "Get started" : "Sign in"} <ArrowRight className="size-4" />
           </Link>
         </Card>
       </section>

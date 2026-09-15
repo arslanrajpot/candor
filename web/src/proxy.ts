@@ -76,6 +76,15 @@ function checkAccountAuth(req: NextRequest) {
     claims = null; // CANDOR_SESSION_SECRET missing: nobody can be signed in
   }
 
+  // The single-password page doesn't apply in multi-user mode: send old links
+  // and bookmarks to the account sign-in, keeping where they were going.
+  if (pathname === "/dashboard-login") {
+    const url = req.nextUrl.clone();
+    url.pathname = claims ? safeNextPath(req.nextUrl.searchParams.get("next")) : "/sign-in";
+    if (claims) url.search = "";
+    return NextResponse.redirect(url);
+  }
+
   if (isPublicRoute(pathname)) {
     // Signed-in users have no use for the sign-in and sign-up forms.
     if (claims && (pathname === "/sign-in" || pathname === "/sign-up")) {
