@@ -142,3 +142,67 @@ to) as the only durable store:
   headless behavior is confirmed), but the first real deploy may surface
   something Render-specific I couldn't test from here. Paste me the Logs tab
   output if anything doesn't come up clean.
+
+## Multi-user mode
+
+Candor can also run as a small multi-user service: people sign up with an email
+and password, each gets their own private workspace (CV, profile, pipeline,
+reports, tracker), and AI runs need either the user's own Anthropic API key or
+a "company plan" the administrator grants. It is off unless `CANDOR_MULTI_USER`
+is set; without it everything above behaves exactly as before.
+
+### Turning it on
+
+Set these on the Render service (all are listed in `render.yaml`):
+
+| Variable | What it is |
+|---|---|
+| `CANDOR_MULTI_USER` | `1` to enable. |
+| `CANDOR_ADMIN_EMAIL` | Your email. Sign up with it and confirm it: that account is the administrator and keeps your existing data. |
+| `CANDOR_SESSION_SECRET` | `openssl rand -hex 32`. Changing it signs everyone out. |
+| `CANDOR_ENCRYPTION_KEY` | `openssl rand -base64 32`. Encrypts users' saved API keys; never change it afterwards. |
+| `CANDOR_PUBLIC_URL` | The service's https address, used in email links. |
+| `CANDOR_SMTP_USER` / `CANDOR_SMTP_PASS` | A Gmail address and app password for confirmation and reset emails. Without them links are only written to the server log. |
+| `CANDOR_COMPANY_ANTHROPIC_API_KEY` | Optional. Pays for users on the company plan. |
+| `CANDOR_DEFAULT_MONTHLY_CAP_USD` | Default monthly allowance when granting the company plan (default 10). |
+
+The old single-password gate (`CAREER_OPS_DASHBOARD_PASSWORD_*`) is ignored while
+multi-user mode is on.
+
+### What users get
+
+- **Everyone:** their own CV, profile, pipeline, evaluations, reports, tracker,
+  follow-ups and analytics. The job-board scanners, scheduled scans, Explore,
+  browser auto-apply, portals and diagnostics stay with the administrator.
+- **AI runs** (evaluate, tailor CV, cover letter, assistant, CV import) need one of:
+  - **their own Anthropic API key**, saved on the *AI access* page. It is checked
+    with Anthropic, stored encrypted (AES-256-GCM) and billed to them. Claude.ai
+    subscription tokens are refused: Anthropic's terms don't allow a third-party
+    service to run on someone's subscription.
+  - **the company plan**, which the administrator grants on the *Users* page with a
+    monthly dollar cap. Runs go through a local proxy that adds the company key
+    and meters every response; the user's agent never sees the key, and runs
+    stop at the cap.
+
+### How users are kept apart
+
+- `careerOpsRoot()` resolves each request to the signed-in user's own folder,
+  `workspaces/<id>`, which is synced to the private data repo with everything else.
+  Anyone not signed in gets an empty folder, never someone's data.
+- A user's AI agent runs with a clean environment (none of the server's secrets)
+  and, in the hosted container, as its own Linux user: it can read the app's code
+  and its own folder, and nothing else. `scripts/render-start.sh` keeps the owner's
+  files and the accounts database readable by root only.
+- One user run at a time (`CANDOR_MAX_CONCURRENT_USER_RUNS`, default 1), which also
+  keeps a 512 MB instance alive.
+
+**Known limit.** Process command lines are visible to every user on Linux. With one
+user run at a time this only matters when the administrator's own run overlaps a
+user's run: that user's agent could see the administrator's prompt (a job URL,
+say). It can't read the administrator's files.
+
+### Scale
+
+This is built for a small number of users on a free instance. All accounts share
+one server, user data lives in a git repository, and long AI runs are serialised.
+For more users, move storage to a database and runs to separate workers.

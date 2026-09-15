@@ -38,7 +38,17 @@ mkdir -p "$(dirname "$LOG_FILE")"
 # scripts/sync-from-candor-data.sh already use, kept identical on purpose —
 # a human (or an agent) reading one of the three should be able to trust the
 # other two without re-deriving the list.
-DATA_PATHS=(cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data)
+DATA_PATHS=(cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data workspaces)
+
+# Multi-user mode keeps each account's data in workspaces/<id>. Two things in
+# there are not data and stay out of candor-data: .home (the agent's own config,
+# session logs and temp files) and the links to the app's modes/templates that
+# lib/accounts/tenant.mjs recreates on demand.
+rsync_opts_for() {
+  if [ "$1" = "workspaces" ]; then
+    echo "--no-links --exclude=.home/"
+  fi
+}
 
 log() { echo "$(date -u '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$LOG_FILE"; }
 
@@ -86,16 +96,39 @@ overlay_onto_app() {
   for p in "${DATA_PATHS[@]}"; do
     if [ -e "$DATA_DIR/$p" ]; then
       mkdir -p "$REPO/$(dirname "$p")"
-      rsync -a "$DATA_DIR/$p" "$REPO/$(dirname "$p")/"
+      # shellcheck disable=SC2046
+      rsync -a $(rsync_opts_for "$p") "$DATA_DIR/$p" "$REPO/$(dirname "$p")/"
     fi
   done
+  lock_down_permissions
+}
+
+# A user's AI agent runs as its own unprivileged Linux user (lib/accounts/
+# ai-runtime.mjs). Keep the owner's personal files, the accounts database and
+# the synced copy of everything readable by root only, so such an agent cannot
+# open them. Re-applied after every overlay because rsync copies the modes the
+# files had in git. The app's own code stays world-readable.
+lock_down_permissions() {
+  chmod 700 "$(dirname "$DATA_DIR")" "$DATA_DIR" 2>/dev/null || true
+  for p in "${DATA_PATHS[@]}"; do
+    [ "$p" = "workspaces" ] && continue
+    if [ -d "$REPO/$p" ]; then
+      chmod -R go-rwx "$REPO/$p" 2>/dev/null || true
+    elif [ -f "$REPO/$p" ]; then
+      chmod 600 "$REPO/$p" 2>/dev/null || true
+    fi
+  done
+  # Workspaces: passable but not listable; each workspace is 0700 and owned by its run user.
+  [ -d "$REPO/workspaces" ] && chmod 711 "$REPO/workspaces" 2>/dev/null
+  return 0
 }
 
 push_writes_back() {
   for p in "${DATA_PATHS[@]}"; do
     if [ -e "$REPO/$p" ]; then
       mkdir -p "$DATA_DIR/$(dirname "$p")"
-      rsync -a --delete "$REPO/$p" "$DATA_DIR/$(dirname "$p")/"
+      # shellcheck disable=SC2046
+      rsync -a --delete $(rsync_opts_for "$p") "$REPO/$p" "$DATA_DIR/$(dirname "$p")/"
     fi
   done
   (
@@ -147,6 +180,11 @@ push_writes_back() {
     clone_or_pull_data && overlay_onto_app
   done
 ) &
+
+# Everything the server writes from here on (an edited CV, a new report, the
+# accounts database) is private to root by default; see lock_down_permissions.
+umask 077
+lock_down_permissions
 
 log "=== render-start: starting dashboard on port ${PORT:-3300} ==="
 cd "$REPO/web" || exit 1

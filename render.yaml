@@ -51,3 +51,31 @@ services:
         sync: false
       - key: CANDOR_DATA_SYNC_INTERVAL
         value: "120"
+      # ---- Multi-user mode (optional; see docs/HOSTING.md "Multi-user mode") ----
+      # Leave CANDOR_MULTI_USER unset to keep the single-owner dashboard above.
+      - key: CANDOR_MULTI_USER
+        sync: false
+      # Your own sign-up email: it becomes the administrator once confirmed.
+      - key: CANDOR_ADMIN_EMAIL
+        sync: false
+      # openssl rand -hex 32
+      - key: CANDOR_SESSION_SECRET
+        sync: false
+      # openssl rand -base64 32 — encrypts users' saved API keys. Never change it
+      # once users have saved keys (they would have to re-enter them).
+      - key: CANDOR_ENCRYPTION_KEY
+        sync: false
+      # The https://… address emails link to (e.g. this service's onrender.com URL).
+      - key: CANDOR_PUBLIC_URL
+        sync: false
+      # Gmail address + app password for confirmation and reset emails.
+      - key: CANDOR_SMTP_USER
+        sync: false
+      - key: CANDOR_SMTP_PASS
+        sync: false
+      # Pays for users you grant the company plan (metered, capped per user).
+      # Optional: without it the company plan can't run.
+      - key: CANDOR_COMPANY_ANTHROPIC_API_KEY
+        sync: false
+      - key: CANDOR_DEFAULT_MONTHLY_CAP_USD
+        value: "10"
