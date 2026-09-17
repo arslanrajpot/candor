@@ -14,7 +14,7 @@
 // user's. Nothing in the server process touches data outside a request (no
 // timers or startup jobs), and the scheduled-jobs runner is a separate
 // process that resolves the owner root itself.
-import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolveCodeRoot } from "../core/code-root.mjs";
 import { join } from "node:path";
 import { workUnitAsyncStorage } from "next/dist/server/app-render/work-unit-async-storage.external.js";
@@ -81,14 +81,38 @@ export function linkSystemFiles(root, codeRoot) {
     }
   }
   link(join(codeRoot, "templates"), join(root, "templates"));
+  // The engine's own code. Parts of the dashboard locate engine scripts
+  // relative to the data root (path.join(root, "merge-tracker.mjs"), the PDF
+  // renderer, tracker parsers…), which is the same folder as the code for the
+  // owner but not for a user's workspace. Linking the code in keeps every one
+  // of those call sites working; Node resolves the links to the real files, so
+  // each script still runs from the checkout and reads its data root from
+  // CAREER_OPS_ROOT, which every spawn passes (scriptEnv / persist env).
+  for (const name of readdirSync(codeRoot)) {
+    if (/\.(mjs|cjs)$/.test(name)) link(join(codeRoot, name), join(root, name));
+  }
+  link(join(codeRoot, "lib"), join(root, "lib"));
 }
+
+// The empty tracker a fresh install gets during onboarding (AGENTS.md, "Step 4:
+// Tracker"). A workspace skips that onboarding, and merge-tracker.mjs only
+// merges into an existing tracker, so without it evaluations never reach it.
+const EMPTY_TRACKER = `# Applications Tracker
+
+| # | Date | Company | Role | Score | Status | PDF | Report | Notes |
+|---|------|---------|------|-------|--------|-----|--------|-------|
+`;
 
 /** Create a workspace's folders (and system-file links) once per process. Idempotent. */
 export function ensureWorkspace(root, { codeRoot = resolveCodeRoot(process.cwd(), process.env), linkSystem = true } = {}) {
   if (provisioned.has(root)) return root;
   mkdirSync(root, { recursive: true, mode: 0o700 });
   for (const dir of WORKSPACE_SCAFFOLD) mkdirSync(join(root, dir), { recursive: true, mode: 0o700 });
-  if (linkSystem) linkSystemFiles(root, codeRoot);
+  if (linkSystem) {
+    linkSystemFiles(root, codeRoot);
+    const tracker = join(root, "data", "applications.md");
+    if (!existsSync(tracker)) writeFileSync(tracker, EMPTY_TRACKER, { flag: "wx", mode: 0o600 });
+  }
   provisioned.add(root);
   return root;
 }

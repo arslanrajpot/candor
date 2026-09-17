@@ -170,9 +170,11 @@ export function trackerTsvLine({ num, today, company, role, score, reportFile, n
   return `${labels.join("\t")}\n${fields.join("\t")}\n`;
 }
 
-function spawnScript({ spawnFn, execPath, root, script, args = [], input = null }) {
+function spawnScript({ spawnFn, execPath, root, env, script, args = [], input = null }) {
   return new Promise((resolve) => {
-    const child = spawnFn(execPath, [path.join(root, script), ...args], { cwd: root });
+    // env carries CAREER_OPS_ROOT: the scripts resolve their data root from it,
+    // not from cwd, so without it a user's report would land in the owner's data.
+    const child = spawnFn(execPath, [path.join(root, script), ...args], env ? { cwd: root, env } : { cwd: root });
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (d) => { stdout += d.toString(); });
@@ -191,10 +193,10 @@ function spawnScript({ spawnFn, execPath, root, script, args = [], input = null 
  * the sentinel. Never throws: the caller routes `{ok:false}` through the same
  * honesty gate as every other evaluate failure.
  *
- * @param {{spawnFn: Function, execPath: string, root: string, markdown: string, url: string, today: string, postedAt?: string}} args
+ * @param {{spawnFn: Function, execPath: string, root: string, env?: Record<string, string | undefined>, markdown: string, url: string, today: string, postedAt?: string}} args
  * @returns {Promise<{ok: true, num: string, reportFile: string, warnings: string[]} | {ok: false, error: string}>}
  */
-export async function persistEvaluation({ spawnFn, execPath, root, markdown, url, today, postedAt }) {
+export async function persistEvaluation({ spawnFn, execPath, root, env, markdown, url, today, postedAt }) {
   if (!ISO_DATE_RE.test(String(today ?? ""))) {
     return { ok: false, error: `Invalid evaluation date "${today}" — expected YYYY-MM-DD.` };
   }
@@ -202,7 +204,7 @@ export async function persistEvaluation({ spawnFn, execPath, root, markdown, url
   if (!meta.ok) return meta;
 
   const reserved = await spawnScript({
-    spawnFn, execPath, root, script: "reserve-report-num.mjs",
+    spawnFn, execPath, root, env, script: "reserve-report-num.mjs",
   });
   if (!reserved.ok) {
     return { ok: false, error: `Could not reserve a report number: ${reserved.stderr || "reserve-report-num.mjs failed"}.` };
@@ -213,7 +215,7 @@ export async function persistEvaluation({ spawnFn, execPath, root, markdown, url
   }
 
   const release = () => spawnScript({
-    spawnFn, execPath, root, script: "reserve-report-num.mjs", args: ["--release", num],
+    spawnFn, execPath, root, env, script: "reserve-report-num.mjs", args: ["--release", num],
   });
 
   // One release. A failed --release is not success: the sentinel would stay
@@ -262,7 +264,7 @@ export async function persistEvaluation({ spawnFn, execPath, root, markdown, url
   const notes = ISO_DATE_RE.test(String(postedAt ?? "")) ? `; posted: ${postedAt}` : "";
 
   const written = await spawnScript({
-    spawnFn, execPath, root,
+    spawnFn, execPath, root, env,
     script: "persist-evaluation-report.mjs",
     input: JSON.stringify({
       markdown,
@@ -282,7 +284,7 @@ export async function persistEvaluation({ spawnFn, execPath, root, markdown, url
   }
 
   const merged = await spawnScript({
-    spawnFn, execPath, root, script: "merge-tracker.mjs",
+    spawnFn, execPath, root, env, script: "merge-tracker.mjs",
   });
   if (!merged.ok) {
     return finish(`The report was saved but merge-tracker.mjs failed: ${merged.stderr || "non-zero exit"}.`);
