@@ -63,6 +63,17 @@ export function migrate(db) {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_ai_usage_user_month ON ai_usage(user_id, month);
+    -- The model a user picked for evaluations (an OpenAI-compatible provider),
+    -- separate from their Anthropic key, which still powers the agent kinds.
+    CREATE TABLE IF NOT EXISTS provider_settings (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      base_url TEXT NOT NULL,
+      model TEXT NOT NULL,
+      encrypted_key TEXT NOT NULL,
+      key_hint TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 }
 
