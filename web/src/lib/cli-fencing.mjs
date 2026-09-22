@@ -337,6 +337,10 @@ export const CODEX_REQUIRED_EXEC_FLAGS = Object.freeze([
 const FENCERS = Object.freeze({
   claude: verifyClaudeArgs,
   codex: fenceCodexArgs,
+  // web/scripts/provider-eval.mjs: one HTTPS call to a model API, with no
+  // tools, file writes or shell at all, so there is nothing to restrict. It
+  // is listed so the run reports as fully fenced rather than unverified.
+  provider: (args) => args,
 });
 
 /**

@@ -5,6 +5,7 @@ import { codexStreamArgs, isFatalClaudeStderr, isFatalCodexStderr, parseClaudeEv
 import { installedCliIds, pickUsableCli } from "./cli-pick.mjs";
 import { careerOpsRoot } from "./career-ops";
 import { readRememberedCli } from "./remembered-cli.mjs";
+import { resolveCodeRoot } from "./core/code-root.mjs";
 
 // Server-only (node imports). The agnostic runtimes career-ops can delegate to
 // in headless mode (AGENTS.md). Install URLs from career-ops-docs.
@@ -174,6 +175,26 @@ export function resolveCliOrFallback(id: string): CliResolution | null {
   if (!pick.id) return null;
   const fallback = resolveCli(pick.id);
   return fallback ? { ...fallback, substitutedFrom: pick.substitutedFrom } : null;
+}
+
+/**
+ * The evaluation runner for a user's chosen model provider (scripts/
+ * provider-eval.mjs). Not a CLI the user installs or picks in Config, so it is
+ * kept out of CLIS and detection; /api/run asks for it explicitly when the
+ * signed-in account chose a provider for evaluations. It makes one HTTPS call
+ * and has no tools.
+ */
+export function providerRunnerResolution(): CliResolution {
+  const script = path.join(/* turbopackIgnore: true */ resolveCodeRoot(process.cwd(), process.env), "web", "scripts", "provider-eval.mjs");
+  const spec: CliSpec = {
+    id: "provider",
+    name: "Model provider",
+    bin: process.execPath,
+    run: "node web/scripts/provider-eval.mjs",
+    url: "",
+    args: (prompt) => [script, prompt],
+  };
+  return { spec, binPath: process.execPath, substitutedFrom: null };
 }
 
 /** The notice a route shows when it ran a different CLI than the one it was sent. */
