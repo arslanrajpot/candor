@@ -77,10 +77,22 @@ import { AiAccessError, prepareAiRun } from "@/lib/accounts/ai-runtime.mjs";
  * whether the run must use Claude (always, for a regular user in multi-user
  * mode, since their key is an Anthropic key).
  */
-export async function authorizeAiRun(kind: string): Promise<Response | { forceClaude: boolean }> {
+export type AiRunPlan = {
+  /** The runner to use instead of the requested CLI: "claude", "provider", or null for no change. */
+  cliId: "claude" | "provider" | null;
+  /** True when a regular user's run must use Claude (kept for the agent-only routes). */
+  forceClaude: boolean;
+  /** Extra environment for the owner's provider runs (a user's is applied at spawn). */
+  env: Record<string, string> | null;
+};
+
+export async function authorizeAiRun(kind: string): Promise<Response | AiRunPlan> {
   try {
-    const launch = await prepareAiRun({ adminRoot: ownerDataRoot(), kind });
-    return { forceClaude: launch !== null };
+    const launch = (await prepareAiRun({ adminRoot: ownerDataRoot(), kind })) as
+      | { owner?: boolean; cliId: "claude" | "provider"; env: Record<string, string> }
+      | null;
+    if (!launch) return { cliId: null, forceClaude: false, env: null };
+    return { cliId: launch.cliId, forceClaude: launch.cliId === "claude", env: launch.owner ? launch.env : null };
   } catch (err) {
     return aiErrorResponse(err);
   }

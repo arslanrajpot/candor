@@ -20,6 +20,7 @@ import { companyApiKey, isMultiUser } from "./config.mjs";
 import { accountsDbPath, openAccountsDb } from "./db.mjs";
 import { companySpendThisMonth, getApiKey, recordUsage } from "./keys.mjs";
 import { endRun, ensureMeteringProxy, registerRun } from "./metering-proxy.mjs";
+import { PROVIDERS, providerForRun } from "./ai-providers.mjs";
 import { currentRequestStore, currentTenant, tenantForCurrentRequest } from "./tenant.mjs";
 
 export class AiAccessError extends Error {
@@ -48,48 +49,73 @@ function maxUserRuns(env) {
 export async function prepareAiRun({ adminRoot, kind = "", env = process.env }) {
   if (!isMultiUser(env)) return null;
   const tenant = currentTenant(adminRoot, env);
-  if (tenant.kind === "owner") return null;
-  if (tenant.kind !== "user") throw new AiAccessError("Sign in to run this.", { status: 401, code: "sign-in" });
+  if (tenant.kind === "anonymous") throw new AiAccessError("Sign in to run this.", { status: 401, code: "sign-in" });
 
+  const db = openAccountsDb(accountsDbPath(adminRoot, env));
+  // Evaluations can run on the model provider the user picked (a plain API
+  // call, no tools); every other kind is an agent run on Claude.
+  const provider = kind === "evaluate" && tenant.user ? providerForRun(db, tenant.user.id, env) : null;
+  const providerEnv = provider
+    ? {
+        CANDOR_PROVIDER_BASE_URL: provider.baseUrl,
+        CANDOR_PROVIDER_API_KEY: provider.key,
+        CANDOR_PROVIDER_MODEL: provider.model,
+        CANDOR_PROVIDER_LABEL: PROVIDERS[provider.provider]?.label ?? provider.provider,
+      }
+    : null;
+
+  if (tenant.kind === "owner") {
+    // The owner's runs are unchanged unless they picked a provider for evaluations.
+    return provider ? { owner: true, cliId: "provider", env: providerEnv, release() {} } : null;
+  }
   if (USER_BLOCKED_KINDS.has(kind)) {
     throw new AiAccessError("This action is available to the administrator only.", { status: 403, code: "admin-only" });
   }
   const user = tenant.user;
-  const db = openAccountsDb(accountsDbPath(adminRoot, env));
-  const ownKey = getApiKey(db, user.id, env);
   let runEnv;
   let runToken = null;
+  let cliId = "claude";
 
-  if (ownKey) {
-    runEnv = { ANTHROPIC_API_KEY: ownKey };
-  } else if (user.plan === "company") {
-    const companyKey = companyApiKey(env);
-    if (!companyKey) {
-      throw new AiAccessError("The company plan isn't available right now. Add your own API key on the AI access page, or contact the administrator.", { code: "company-unavailable" });
-    }
-    const cap = Number(user.monthly_cap_usd) || 0;
-    const spent = companySpendThisMonth(db, user.id);
-    if (spent >= cap) {
-      throw new AiAccessError(`You've used this month's $${cap.toFixed(2)} AI allowance. Add your own API key, or ask the administrator to raise your cap.`, { code: "cap-reached" });
-    }
-    const { port } = await ensureMeteringProxy({ companyKey });
-    runToken = registerRun({
-      userId: user.id,
-      capUsd: cap,
-      spentUsd: spent,
-      onUsage: ({ usage, costUsd }) =>
-        recordUsage(db, {
-          userId: user.id,
-          source: "company",
-          kind,
-          inputTokens: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0),
-          outputTokens: usage.output_tokens || 0,
-          costUsd,
-        }),
-    });
-    runEnv = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: runToken };
+  if (providerEnv) {
+    runEnv = providerEnv;
+    cliId = "provider";
   } else {
-    throw new AiAccessError("To run AI evaluations, add your own Anthropic API key or request the company plan on the AI access page.");
+    const ownKey = getApiKey(db, user.id, env);
+    if (ownKey) {
+      runEnv = { ANTHROPIC_API_KEY: ownKey };
+    } else if (user.plan === "company") {
+      const companyKey = companyApiKey(env);
+      if (!companyKey) {
+        throw new AiAccessError("The company plan isn't available right now. Add your own API key on the AI access page, or contact the administrator.", { code: "company-unavailable" });
+      }
+      const cap = Number(user.monthly_cap_usd) || 0;
+      const spent = companySpendThisMonth(db, user.id);
+      if (spent >= cap) {
+        throw new AiAccessError(`You've used this month's $${cap.toFixed(2)} AI allowance. Add your own API key, or ask the administrator to raise your cap.`, { code: "cap-reached" });
+      }
+      const { port } = await ensureMeteringProxy({ companyKey });
+      runToken = registerRun({
+        userId: user.id,
+        capUsd: cap,
+        spentUsd: spent,
+        onUsage: ({ usage, costUsd }) =>
+          recordUsage(db, {
+            userId: user.id,
+            source: "company",
+            kind,
+            inputTokens: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0),
+            outputTokens: usage.output_tokens || 0,
+            costUsd,
+          }),
+      });
+      runEnv = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: runToken };
+    } else {
+      throw new AiAccessError(
+        kind === "evaluate"
+          ? "To run evaluations, choose a model provider (several have free tiers), add your Anthropic API key, or request the company plan, all on the AI access page."
+          : "This needs Claude: add your Anthropic API key or request the company plan on the AI access page.",
+      );
+    }
   }
 
   if (activeUserRuns >= maxUserRuns(env)) {
@@ -101,6 +127,7 @@ export async function prepareAiRun({ adminRoot, kind = "", env = process.env }) 
   const launch = {
     tenant,
     db,
+    cliId,
     env: runEnv,
     spawned: false,
     released: false,
@@ -183,8 +210,8 @@ export function tenantSpawn(options, fencing, env = process.env) {
   if (!tenant || tenant.kind !== "user" || !launch || launch.spawned || launch.released) {
     throw new AiAccessError("This AI run wasn't authorised. Reload the page and try again.", { status: 403, code: "not-prepared" });
   }
-  if (fencing?.cliId !== "claude") {
-    throw new AiAccessError("Only Claude runs are available on your account.", { status: 400, code: "cli-not-allowed" });
+  if (fencing?.cliId !== launch.cliId) {
+    throw new AiAccessError("This run doesn't match what was authorised. Reload the page and try again.", { status: 400, code: "cli-not-allowed" });
   }
 
   const root = tenant.root;

@@ -6,11 +6,11 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { cliSubstitutionNotice, cliUnavailableError, resolveCliOrFallback } from "@/lib/clis";
+import { cliSubstitutionNotice, cliUnavailableError, providerRunnerResolution, resolveCliOrFallback, type CliResolution } from "@/lib/clis";
 import { localISODate } from "@/lib/followups";
 import { accumulateTokens, createAgentTextJoiner, isFatalGenericStderr, killMsForKind, timeoutMessage } from "@/lib/run-cli-support.mjs";
 import { spawnHeadlessCli } from "@/lib/spawn-cli.mjs";
-import { careerOpsRoot, readMemory, findReportFile, readInbox, readScanDates, readLanguageConfig } from "@/lib/career-ops";
+import { careerOpsRoot, readMemory, findReportFile, readInbox, readScanDates, readLanguageConfig, scriptEnv } from "@/lib/career-ops";
 import { resolvePdfPaths, type PdfPaths } from "@/lib/pdf-paths.mjs";
 import { renderAndMarkPdf, writeCvHtml, pdfRunOutcome } from "@/lib/pdf-render.mjs";
 import { createCvEnvelopeFilter, type CvEnvelope } from "@/lib/cv-envelope.mjs";
@@ -66,7 +66,11 @@ export async function POST(req: Request) {
     releaseInFlight();
     return ai;
   }
-  const resolved = resolveCliOrFallback(ai.forceClaude ? "claude" : requestedCliId);
+  // An evaluation can run on the model provider the user picked on the AI access
+  // page: scripts/provider-eval.mjs makes one API call and speaks the same
+  // plain-text protocol as an agent CLI, so everything below is unchanged.
+  const resolved: CliResolution | null =
+    ai.cliId === "provider" ? providerRunnerResolution() : resolveCliOrFallback(ai.forceClaude ? "claude" : requestedCliId);
   if (!resolved) {
     releaseInFlight();
     return new Response(JSON.stringify(cliUnavailableError(requestedCliId)), {
@@ -229,12 +233,16 @@ export async function POST(req: Request) {
   // drift back in on any single call site.
   let child;
   try {
-    child = spawnHeadlessCli(
-      binPath,
-      args,
-      { cwd: careerOpsRoot(), env: process.env },
-      { cliId, capabilities },
-    );
+    const runEnv =
+      cliId === "provider"
+        ? {
+            ...process.env,
+            ...(ai.env ?? {}),
+            CANDOR_EVAL_MODE: lang.evalModeFile,
+            ...(/^https?:\/\//i.test(input) ? { CANDOR_POSTING_URL: input } : {}),
+          }
+        : process.env;
+    child = spawnHeadlessCli(binPath, args, { cwd: careerOpsRoot(), env: runEnv }, { cliId, capabilities });
   } catch (e) {
     // Fencing refuses an argv that contradicts the capability record, so nothing
     // spawned and the stream below — which owns finishRun — is never
@@ -483,6 +491,7 @@ export async function POST(req: Request) {
             spawnFn: spawn,
             execPath: process.execPath,
             root: careerOpsRoot(),
+            env: scriptEnv(),
             markdown,
             url: input,
             today,
@@ -517,6 +526,7 @@ export async function POST(req: Request) {
             spawnFn: spawn,
             execPath: process.execPath,
             root: careerOpsRoot(),
+            env: scriptEnv(),
             pdfPaths: paths,
             format,
             reportNum: paths.reportNum,
