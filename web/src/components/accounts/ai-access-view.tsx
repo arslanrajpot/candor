@@ -18,6 +18,9 @@ export function AiAccessView(props: {
   requestedAt: string | null;
   companyPlanAvailable: boolean;
   adminContact: string;
+  hasEvaluationModel?: boolean;
+  /** The "Evaluation model" section, rendered for everyone (admin included). */
+  children?: React.ReactNode;
 }) {
   const [keyInfo, setKeyInfo] = useState(props.keyInfo);
   const [key, setKey] = useState("");
@@ -98,12 +101,14 @@ export function AiAccessView(props: {
               {access === "none" && "AI runs aren't set up yet"}
             </h2>
             <p className="mt-1 text-sm text-muted">
-              {access === "admin" && "Your runs use the server's own Claude setup, as before."}
+              {access === "admin" && "Your runs use the server's own Claude setup, as before, unless you pick an evaluation model below."}
               {access === "own-key" && `Evaluations, CV tailoring and cover letters run on your key (${keyInfo?.hint}). Anthropic bills your account directly.`}
               {access === "company" &&
                 `You've used $${props.spendThisMonthUsd.toFixed(2)} of your $${props.monthlyCapUsd.toFixed(2)} monthly allowance.`}
               {access === "none" &&
-                "Everything else works: your CV, pipeline, tracker and reports. To run AI evaluations, add your own Anthropic API key or ask for the company plan."}
+                (props.hasEvaluationModel
+                  ? "Evaluations run on the model you picked below. For tailored CVs, cover letters and the assistant, add an Anthropic API key or ask for the company plan."
+                  : "Everything else works: your CV, pipeline, tracker and reports. To run AI evaluations, pick an evaluation model below (several are free), add your Anthropic API key, or ask for the company plan.")}
             </p>
             {access === "company" && (
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-hover" aria-hidden="true">
@@ -120,13 +125,15 @@ export function AiAccessView(props: {
         </p>
       )}
 
+      {props.children}
+
       {access !== "admin" && (
         <>
           <section className="mt-6 rounded-2xl border border-border bg-surface/40 p-5" aria-labelledby="key-title">
             <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-faint" aria-hidden="true" />
               <h2 id="key-title" className="font-medium text-foreground">
-                Your Anthropic API key
+                Your Anthropic API key (Claude)
               </h2>
             </div>
             <p className="mt-1 text-sm text-muted">

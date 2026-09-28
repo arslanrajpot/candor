@@ -5,6 +5,8 @@ import { aiAccessOf } from "@/lib/accounts/plan.mjs";
 import { apiKeyInfo, companySpendThisMonth } from "@/lib/accounts/keys.mjs";
 import { accountsDb, currentAccount } from "@/lib/accounts/server";
 import { AiAccessView } from "@/components/accounts/ai-access-view";
+import { ProviderSection } from "@/components/accounts/provider-section";
+import { providerChoices, providerInfo } from "@/lib/accounts/ai-providers.mjs";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "AI access" };
@@ -27,6 +29,9 @@ export default function AccountPage() {
       requestedAt={user.subscription_requested_at}
       companyPlanAvailable={Boolean(companyApiKey())}
       adminContact={adminContact()}
-    />
+      hasEvaluationModel={Boolean(providerInfo(db, user.id))}
+    >
+      <ProviderSection choices={providerChoices(user.role === "admin")} initial={providerInfo(db, user.id)} />
+    </AiAccessView>
   );
 }
