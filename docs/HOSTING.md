@@ -184,6 +184,22 @@ multi-user mode is on.
     and meters every response; the user's agent never sees the key, and runs
     stop at the cap.
 
+### Evaluation models (free and other providers)
+
+On the *AI access* page anyone, the administrator included, can choose a model
+for **evaluations** from an OpenAI-compatible provider: OpenRouter (whose free
+models are marked), NVIDIA, Google Gemini, Groq, DeepSeek, Qwen or Kimi. The
+administrator can also enter a custom https endpoint. Pick a provider, paste its
+key, load its models and choose one; saving sends the model a tiny test request
+to prove the key and model work. The key is stored encrypted.
+
+Evaluations then run through `web/scripts/provider-eval.mjs`: one API call with
+the evaluation rules, the CV and the profile included in the prompt, and no
+tools at all. The report is saved and merged into the tracker exactly like a
+Claude evaluation. These models don't browse, so reports are lighter than
+Claude's, and the page tells each user where their CV is sent. Tailored CVs,
+cover letters and the assistant still need Claude.
+
 ### How users are kept apart
 
 - `careerOpsRoot()` resolves each request to the signed-in user's own folder,
