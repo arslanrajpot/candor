@@ -15,6 +15,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { isMultiUser } from "./accounts/config.mjs";
 
 /**
  * @typedef {Object} PdfRunSignals
@@ -88,12 +89,21 @@ export function writeCvHtml({ pdfPaths, html }) {
   }
 }
 
+// With several accounts, an engine script started without CAREER_OPS_ROOT
+// resolves its data from its own location: the owner's files. Refuse instead
+// of writing to the wrong person's tracker.
+const MISSING_ROOT = "Internal error: the script was started without the account's data folder.";
+export function missingTenantRoot(env, environment = process.env) {
+  return isMultiUser(environment) && !env?.CAREER_OPS_ROOT;
+}
+
 /**
  * Spawn generate-pdf.mjs as a plain child process and resolve once it exits.
  * @param {{spawnFn: Function, execPath: string, root: string, env?: Record<string, string | undefined>, html: string, finalPdf: string, format: "letter"|"a4", reportNum: string}} args
  * @returns {Promise<{ok: boolean, stderr: string}>}
  */
 export function spawnGeneratePdf({ spawnFn, execPath, root, env, html, finalPdf, format, reportNum }) {
+  if (missingTenantRoot(env)) return Promise.resolve({ ok: false, stderr: MISSING_ROOT });
   return new Promise((resolve) => {
     const child = spawnFn(
       execPath,
@@ -123,6 +133,7 @@ export function spawnGeneratePdf({ spawnFn, execPath, root, env, html, finalPdf,
  * @returns {Promise<{ok: boolean, code: number | null, data: {error?: string} | null, stderr: string}>}
  */
 export function markTrackerReady({ spawnFn, execPath, root, env, reportNum }) {
+  if (missingTenantRoot(env)) return Promise.resolve({ ok: false, code: null, data: null, stderr: MISSING_ROOT });
   return new Promise((resolve) => {
     const child = spawnFn(execPath, [path.join(root, "mark-pdf-ready.mjs"), reportNum, "--json"], env ? { cwd: root, env } : { cwd: root });
     let stdout = "";
