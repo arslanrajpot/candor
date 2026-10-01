@@ -31,9 +31,13 @@ export async function POST(req: NextRequest) {
   const db = accountsDb();
   const existing = getUserByEmail(db, email);
   if (existing) {
-    // Re-send the confirmation to an unconfirmed account; say nothing about an active one.
+    // An unconfirmed account gets a new confirmation link carrying this
+    // submission's password; the stored password is left alone. Confirming
+    // needs the inbox AND a password chosen at sign-up (users.mjs confirmEmail),
+    // so whoever registered the address first can't take the account over.
+    // An active account: say nothing.
     if (existing.status === "unverified") {
-      const token = issueEmailToken(db, existing.id, "verify");
+      const token = issueEmailToken(db, existing.id, "verify", Date.now(), { pendingPassword: body.password as string });
       await sendVerificationEmail(email, `${linkBase(req)}/verify-email?token=${token}`).catch(() => {});
     }
     return NextResponse.json(CHECK_EMAIL);

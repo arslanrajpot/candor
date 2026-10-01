@@ -43,15 +43,70 @@ export function createUser(db, { email, name, password, adminEmails = new Set() 
   return getUserById(db, id);
 }
 
-/** Issue a one-time token. Earlier unused tokens of the same purpose are revoked. */
-export function issueEmailToken(db, userId, purpose, now = Date.now()) {
+/** How many confirmation links an unconfirmed account keeps open at once. */
+export const MAX_OPEN_VERIFY_TOKENS = 5;
+
+/**
+ * Issue a one-time token. A reset link revokes the earlier unused reset links.
+ * Confirmation links don't revoke each other (so a stranger re-submitting the
+ * sign-up form can't cancel the owner's link); only the newest few are kept.
+ * `pendingPassword` binds a sign-up's password to its confirmation link.
+ */
+export function issueEmailToken(db, userId, purpose, now = Date.now(), { pendingPassword } = {}) {
   const ttl = purpose === "reset" ? RESET_TOKEN_TTL_MS : VERIFY_TOKEN_TTL_MS;
   const token = randomBytes(32).toString("base64url");
-  db.prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose = ? AND used_at IS NULL").run(userId, purpose);
+  if (purpose === "verify") {
+    db.prepare(
+      `DELETE FROM email_tokens WHERE user_id = ? AND purpose = 'verify' AND used_at IS NULL AND token_hash NOT IN (
+         SELECT token_hash FROM email_tokens WHERE user_id = ? AND purpose = 'verify' AND used_at IS NULL
+         ORDER BY expires_at DESC LIMIT ?)`,
+    ).run(userId, userId, MAX_OPEN_VERIFY_TOKENS - 1);
+  } else {
+    db.prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose = ? AND used_at IS NULL").run(userId, purpose);
+  }
   db.prepare(
-    "INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
-  ).run(hashToken(token), userId, purpose, now + ttl, nowIso());
+    "INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at, created_at, pending_password_hash) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(hashToken(token), userId, purpose, now + ttl, nowIso(), pendingPassword ? hashAccountPassword(pendingPassword) : null);
   return token;
+}
+
+/**
+ * Confirm an email address. The link proves the inbox; the password proves the
+ * person also chose one of the passwords this address was signed up with. Both
+ * are needed, so someone who signs up with another person's address first can
+ * never end up owning the account: they have no access to the inbox, and the
+ * owner's own password is the one that gets activated.
+ *
+ * Returns { user } on success, or { error: "invalid-token" | "wrong-password" }.
+ * A wrong password leaves the link usable.
+ */
+export function confirmEmail(db, token, password, now = Date.now()) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 200) return { error: "invalid-token" };
+  const row = db.prepare("SELECT * FROM email_tokens WHERE token_hash = ?").get(hashToken(token));
+  if (!row || row.purpose !== "verify" || row.used_at || row.expires_at <= now) return { error: "invalid-token" };
+  const user = getUserById(db, row.user_id);
+  if (!user || user.status !== "unverified") return { error: "invalid-token" };
+
+  const open = db
+    .prepare("SELECT pending_password_hash FROM email_tokens WHERE user_id = ? AND purpose = 'verify' AND used_at IS NULL AND expires_at > ? AND pending_password_hash IS NOT NULL")
+    .all(user.id, now)
+    .map((r) => r.pending_password_hash);
+  const candidates = [user.password_hash, ...open];
+  const match = typeof password === "string" && password.length <= 200 ? candidates.find((h) => verifyAccountPassword(password, h)) : undefined;
+  if (!match) return { error: "wrong-password" };
+
+  db.exec("BEGIN");
+  try {
+    db.prepare(
+      "UPDATE users SET password_hash = ?, status = 'active', email_verified_at = ?, session_version = session_version + 1 WHERE id = ? AND status = 'unverified'",
+    ).run(match, nowIso(), user.id);
+    db.prepare("UPDATE email_tokens SET used_at = ? WHERE user_id = ? AND purpose = 'verify' AND used_at IS NULL").run(nowIso(), user.id);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return { user: getUserById(db, user.id) };
 }
 
 /** Consume a token. Returns the user id, or null when it is unknown, used, expired or for another purpose. */

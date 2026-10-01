@@ -1,35 +1,43 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AuthCard, FormError, postJson } from "@/components/accounts/auth-card";
+import { Button } from "@/components/ui/button";
+import { AuthCard, Field, FormError, postJson } from "@/components/accounts/auth-card";
 
+/**
+ * Confirming an address takes the link AND the password chosen at sign-up
+ * (lib/accounts/users.mjs confirmEmail), so nobody can claim an account by
+ * registering someone else's email first.
+ */
 export function VerifyEmail() {
   const params = useSearchParams();
-  const [state, setState] = useState<"working" | "done" | "error">("working");
-  const [error, setError] = useState<string | null>(null);
-  const sent = useRef(false);
+  const token = params.get("token") ?? "";
+  const [password, setPassword] = useState("");
+  const [state, setState] = useState<"form" | "done" | "dead">(token ? "form" : "dead");
+  const [error, setError] = useState<string | null>(token ? null : "This confirmation link is incomplete.");
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (sent.current) return; // a link works once; don't spend it twice in dev's double effect
-    sent.current = true;
-    const token = params.get("token") ?? "";
-    postJson("/api/account/verify", { token }).then(({ ok, data }) => {
-      if (ok) {
-        setState("done");
-        setTimeout(() => (window.location.href = "/"), 1200);
-      } else {
-        setState("error");
-        setError(String(data.error ?? "This link didn't work."));
-      }
-    });
-  }, [params]);
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    const { ok, data } = await postJson("/api/account/verify", { token, password });
+    if (ok) {
+      setState("done");
+      setTimeout(() => (window.location.href = "/"), 1200);
+      return;
+    }
+    setBusy(false);
+    setError(String(data.error ?? "This link didn't work."));
+    if (data.code !== "wrong-password") setState("dead");
+  }
 
   if (state === "done") {
     return <AuthCard eyebrow="confirmed" title="You're in" subtitle="Your email is confirmed. Opening your workspace…" />;
   }
-  if (state === "error") {
+  if (state === "dead") {
     return (
       <AuthCard eyebrow="confirm email" title="That link didn't work">
         <FormError>{error}</FormError>
@@ -42,5 +50,15 @@ export function VerifyEmail() {
       </AuthCard>
     );
   }
-  return <AuthCard eyebrow="confirm email" title="Confirming your email…" />;
+  return (
+    <AuthCard eyebrow="confirm email" title="Confirm your email" subtitle="Enter the password you chose when you signed up.">
+      <form onSubmit={onSubmit} noValidate>
+        <Field id="password" label="Password" type="password" autoComplete="current-password" autoFocus required value={password} onChange={(e) => setPassword(e.target.value)} />
+        <FormError>{error}</FormError>
+        <Button type="submit" disabled={busy || !password} className="mt-6 w-full rounded-full">
+          {busy ? "Confirming…" : "Confirm and sign in"}
+        </Button>
+      </form>
+    </AuthCard>
+  );
 }

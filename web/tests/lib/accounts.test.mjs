@@ -8,6 +8,7 @@ import { createAccountToken, verifyAccountToken } from "../../src/lib/accounts/s
 import { openAccountsDb } from "../../src/lib/accounts/db.mjs";
 import {
   checkCredentials,
+  confirmEmail,
   consumeEmailToken,
   createUser,
   getUserById,
@@ -184,4 +185,46 @@ test("account pages and endpoints are public", () => {
     assert.equal(isPublicRoute(p), true, p);
   }
   assert.equal(isPublicRoute("/api/account/me"), false);
+});
+
+// --- confirming an email (pre-registration takeover) -----------------------------
+
+test("confirming needs the link and a password chosen at sign-up", () => {
+  const db = freshDb();
+  const user = createUser(db, { email: "a@example.com", name: "A", password: "correct horse battery" });
+  const link = issueEmailToken(db, user.id, "verify");
+  assert.equal(confirmEmail(db, "not-a-real-token-at-all-xx", "correct horse battery").error, "invalid-token");
+  assert.equal(confirmEmail(db, link, "wrong password!!").error, "wrong-password");
+  const ok = confirmEmail(db, link, "correct horse battery");
+  assert.equal(ok.user.status, "active");
+  assert.equal(ok.user.session_version, 2, "confirming signs out any earlier session");
+  assert.equal(confirmEmail(db, link, "correct horse battery").error, "invalid-token", "a link works once");
+});
+
+test("someone who registers your address first can't own the account", () => {
+  const db = freshDb();
+  // The attacker signs up first with the victim's address and their own password.
+  const user = createUser(db, { email: "victim@example.com", name: "Mallory", password: "attacker password" });
+  const attackerLink = issueEmailToken(db, user.id, "verify");
+  // The victim signs up later: the form re-sends a link bound to the victim's password.
+  const victimLink = issueEmailToken(db, user.id, "verify", Date.now(), { pendingPassword: "victim password 1" });
+  // The attacker submits again, trying to cancel the victim's link.
+  issueEmailToken(db, user.id, "verify", Date.now(), { pendingPassword: "attacker password" });
+
+  // Only the inbox owner has any link; whichever one they click, their own password activates.
+  const done = confirmEmail(db, attackerLink, "victim password 1");
+  assert.equal(done.user.status, "active");
+  assert.ok(checkCredentials(db, "victim@example.com", "victim password 1"));
+  assert.equal(checkCredentials(db, "victim@example.com", "attacker password"), null, "the attacker's password never works");
+  assert.equal(confirmEmail(db, victimLink, "victim password 1").error, "invalid-token", "every other open link is spent");
+});
+
+test("an unconfirmed account keeps at most five open links", () => {
+  const db = freshDb();
+  const user = createUser(db, { email: "a@example.com", name: "A", password: "correct horse battery" });
+  const first = issueEmailToken(db, user.id, "verify");
+  for (let i = 0; i < 5; i++) issueEmailToken(db, user.id, "verify", Date.now() + i + 1);
+  const open = db.prepare("SELECT COUNT(*) AS n FROM email_tokens WHERE user_id = ? AND purpose = 'verify' AND used_at IS NULL").get(user.id).n;
+  assert.equal(open, 5);
+  assert.equal(confirmEmail(db, first, "correct horse battery").error, "invalid-token", "the oldest link was dropped");
 });

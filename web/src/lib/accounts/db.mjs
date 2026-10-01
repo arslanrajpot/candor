@@ -75,6 +75,12 @@ export function migrate(db) {
       updated_at TEXT NOT NULL
     );
   `);
+  // A sign-up for an address that is still unconfirmed stores the password it
+  // was made with on its confirmation token (see users.mjs confirmEmail).
+  const tokenColumns = db.prepare("PRAGMA table_info(email_tokens)").all().map((c) => c.name);
+  if (!tokenColumns.includes("pending_password_hash")) {
+    db.exec("ALTER TABLE email_tokens ADD COLUMN pending_password_hash TEXT");
+  }
 }
 
 /** One connection per database file per process. */
