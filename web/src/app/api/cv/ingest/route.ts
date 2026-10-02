@@ -8,6 +8,8 @@ import { careerOpsRoot, codeRoot } from "@/lib/career-ops";
 import { CAPS } from "@/lib/worker-capabilities.mjs";
 import { scopeFrom } from "@/lib/claude-invocation.mjs";
 import { fencingReport } from "@/lib/cli-fencing.mjs";
+import { readJsonObject } from "@/lib/json-body";
+import { MAX_CV_REQUEST_BYTES, checkCvUpload } from "@/lib/cv-upload.mjs";
 
 // Deny list DERIVED, never hand-written: every one of the six advisor argvs
 // that spelled its own omitted MultiEdit, which --permission-mode acceptEdits
@@ -78,12 +80,18 @@ export async function POST(req: Request) {
 
   try {
     if (ctype.includes("application/json")) {
-      const body = (await req.json()) as { text?: string; cliId?: string };
+      // Capped read (256 KB): pasted text is cut to 24k characters anyway.
+      const body = await readJsonObject<{ text?: string; cliId?: string }>(req);
+      if (!body) return Response.json({ error: "That text is too long or not valid. Paste the CV text only." }, { status: 400 });
       cliId = ai.forceClaude ? "claude" : body.cliId || "";
       const text = (body.text || "").trim();
       if (!text) return Response.json({ error: "empty cv text" }, { status: 400 });
       promptSource = TEXT_SRC(text);
     } else if (ctype.includes("multipart/form-data")) {
+      // Refuse an oversized upload before buffering it; browsers always send the length.
+      const length = Number(req.headers.get("content-length"));
+      if (!Number.isFinite(length) || length <= 0) return Response.json({ error: "Upload size unknown." }, { status: 411 });
+      if (length > MAX_CV_REQUEST_BYTES) return Response.json({ error: "That file is too large. Upload a CV under 10 MB." }, { status: 413 });
       const form = await req.formData();
       cliId = ai.forceClaude ? "claude" : String(form.get("cliId") || "");
       const file = form.get("file");
@@ -99,14 +107,17 @@ export async function POST(req: Request) {
       if (resolved.spec.id !== "claude" && /\.(pdf|docx)$/i.test(file.name)) {
         return Response.json({ error: "PDF upload needs Claude Code — paste your CV text instead." }, { status: 400 });
       }
-      const ext = (file.name.match(/\.[a-z0-9]+$/i)?.[0] || ".pdf").toLowerCase();
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const checked = checkCvUpload(file.name, bytes);
+      if ("error" in checked) return Response.json({ error: checked.error }, { status: 400 });
+      const ext = checked.ext;
       // A signed-in user's run can only read inside their own folder, so their
       // upload goes there (removed after the run, like the system temp file).
       const tmpBase = ai.forceClaude ? path.join(careerOpsRoot(), ".home", "tmp") : os.tmpdir();
       fs.mkdirSync(tmpBase, { recursive: true, mode: 0o700 });
       const dir = fs.mkdtempSync(path.join(tmpBase, "career-ops-cv-"));
       tempFile = path.join(dir, `cv${ext}`); // outside the repo, basename-only
-      fs.writeFileSync(tempFile, Buffer.from(await file.arrayBuffer()), { mode: 0o600 }); // PII → owner-only
+      fs.writeFileSync(tempFile, bytes, { mode: 0o600 }); // PII → owner-only
       promptSource = FILE_SRC(tempFile);
     } else {
       return Response.json({ error: "unsupported content-type" }, { status: 400 });
