@@ -16,6 +16,7 @@ import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { planNextRun } from "./src/lib/bind-host.mjs";
+import { checkMultiUserEnv } from "./src/lib/accounts/boot-check.mjs";
 
 const requireHere = createRequire(import.meta.url);
 const [command, ...extra] = process.argv.slice(2);
@@ -28,6 +29,17 @@ const plan = planNextRun({
 if (!plan.ok) {
   console.error(plan.error);
   process.exit(1);
+}
+
+// Multi-user settings: stop on a setting that would leave the site unusable,
+// warn about the rest, before anything is served.
+if (command === "start" || command === "dev") {
+  const boot = checkMultiUserEnv(process.env);
+  for (const w of boot.warnings) console.error(`candor: warning: ${w}`);
+  if (boot.errors.length) {
+    for (const e of boot.errors) console.error(`candor: ${e}`);
+    process.exit(1);
+  }
 }
 
 // Reported before next is resolved: a user whose install is broken should still
