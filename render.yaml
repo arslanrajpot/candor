@@ -11,6 +11,13 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile.render
     plan: free
+    # Liveness only (answers as soon as the server is up). /api/ready is the
+    # deeper check (data restored, accounts database opens); it is not used
+    # here so a slow first sync can never fail a deploy.
+    healthCheckPath: /api/health
+    # scripts/render-start.sh pushes unsynced edits to candor-data on SIGTERM
+    # before stopping; give it time to finish (Render's default is 30s).
+    maxShutdownDelaySeconds: 60
     envVars:
       # Private companion repo holding personal data (see
       # .github/workflows/sweeps.yml's header for the public/private split
