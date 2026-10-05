@@ -9,7 +9,11 @@ import { ACCOUNT_PUBLIC_PAGES, ACCOUNT_PUBLIC_API } from "./accounts/routes.mjs"
 // multi-user mode, but listing them unconditionally is harmless: without the
 // mode they render a "not enabled" notice and their API routes refuse.
 const PUBLIC_PAGES = ["/welcome", "/dashboard-login", ...ACCOUNT_PUBLIC_PAGES];
-const PUBLIC_API = ["/api/dashboard-session", "/api/health", ...ACCOUNT_PUBLIC_API];
+const PUBLIC_API = ["/api/dashboard-session", "/api/health", "/api/ready", ...ACCOUNT_PUBLIC_API];
+// Static files that hold nothing of anyone's: the site icon (shown on the
+// sign-in page itself, so it can't sit behind sign-in) and the logo email
+// providers fetch for the sender (public/bimi-logo.svg).
+const PUBLIC_ASSETS = ["/icon.svg", "/bimi-logo.svg"];
 // RoleScore is a separate, multi-tenant product living inside this codebase
 // (its own per-user auth in lib/rolescore/session.mjs) — it must never sit
 // behind career-ops's single shared dashboard password, and it renders its
@@ -28,5 +32,5 @@ export function isPublicPage(pathname) {
 
 /** Pages and API routes the sign-in gate lets through. */
 export function isPublicRoute(pathname) {
-  return isPublicPage(pathname) || PUBLIC_API.includes(pathname) || hasPublicPrefix(pathname);
+  return isPublicPage(pathname) || PUBLIC_API.includes(pathname) || PUBLIC_ASSETS.includes(pathname) || hasPublicPrefix(pathname);
 }
