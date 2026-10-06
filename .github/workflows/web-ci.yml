@@ -9,11 +9,21 @@ on:
     paths:
       - 'web/**'
       - '.github/workflows/web-ci.yml'
+      # The Render deploy: its entrypoint and image change what web/ runs on.
+      - 'scripts/render-start.sh'
+      - 'scripts/sqlite-snapshot.mjs'
+      - 'Dockerfile.render'
+      - 'render.yaml'
   push:
     branches: [main]
     paths:
       - 'web/**'
       - '.github/workflows/web-ci.yml'
+      # The Render deploy: its entrypoint and image change what web/ runs on.
+      - 'scripts/render-start.sh'
+      - 'scripts/sqlite-snapshot.mjs'
+      - 'Dockerfile.render'
+      - 'render.yaml'
 
 permissions:
   contents: read

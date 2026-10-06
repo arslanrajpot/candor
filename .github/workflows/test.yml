@@ -1,6 +1,10 @@
 name: Tests
 
 on:
+  # Direct pushes to main deploy to Render straight away, so they get the same
+  # checks a pull request would; without this the core suite never ran on them.
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   # The merge queue builds a temporary merge commit per group and needs the
