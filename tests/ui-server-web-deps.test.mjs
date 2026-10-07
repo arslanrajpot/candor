@@ -19,6 +19,8 @@ const COPIED = [
   'path-resolver.mjs',
   'web/src/lib/bind-host.mjs',
   'web/src/lib/origin-guard.mjs',
+  'web/src/lib/public-routes.mjs',
+  'web/src/lib/accounts/routes.mjs',
 ];
 
 function launcherTree() {

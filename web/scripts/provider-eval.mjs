@@ -23,7 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "../../lib/is-main-module.mjs";
 
 export const OPEN_MARK = "<<report-md>>";
 export const CLOSE_MARK = "<</report-md>>";
@@ -126,7 +126,21 @@ export async function fetchPostingText(rawUrl, { fetchImpl = fetch, resolve = lo
   }
 }
 
+const USAGE = `Usage: node web/scripts/provider-eval.mjs "<evaluation prompt>"
+
+Runs one Candor evaluation on an OpenAI-compatible model API and streams the
+report to stdout inside the <<report-md>> envelope. Started by the dashboard's
+/api/run, not by hand. Reads cv.md, config/ and modes/ from the current folder.
+
+Environment: CANDOR_PROVIDER_BASE_URL, CANDOR_PROVIDER_API_KEY,
+CANDOR_PROVIDER_MODEL, CANDOR_PROVIDER_LABEL, CANDOR_EVAL_MODE,
+CANDOR_POSTING_URL (optional).`;
+
 async function main() {
+  if (process.argv.slice(2).some((a) => a === "--help" || a === "-h")) {
+    console.log(USAGE);
+    return;
+  }
   const prompt = process.argv[2] || "";
   const baseUrl = String(process.env.CANDOR_PROVIDER_BASE_URL || "").replace(/\/+$/, "");
   const key = process.env.CANDOR_PROVIDER_API_KEY || "";
@@ -233,7 +247,7 @@ async function main() {
   process.stdout.write("\n");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     console.error(`error: ${err?.message || err}`);
     process.exit(1);
