@@ -122,10 +122,35 @@ to) as the only durable store:
   to `candor-data`, so anything you edit through the dashboard survives the
   next restart instead of evaporating with the container.
 - Both GitHub Actions and this Render service can write to `candor-data`
-  independently. The push-back step pulls-and-rebases before pushing, so an
-  occasional collision is handled by retrying next cycle rather than failing
-  loudly — acceptable for personal-scale use, not something either writer
-  needs to coordinate around.
+  independently, so both rebase before they push and retry. When both changed
+  the same lines (say a sweep and a dashboard status edit on the same tracker
+  row), the writer that is pushing keeps its version of just those lines and
+  everything else from both sides is kept. If git still can't combine them,
+  that writer's commits are pushed to a `rescue/render-…` or `rescue/sweep-…`
+  branch in `candor-data` and syncing carries on. Nothing is dropped, but you
+  merge a rescue branch by hand if one ever appears.
+- **Databases are not copied as files.** The accounts database
+  (`data/candor-accounts.db`) and RoleScore's are restored once at boot,
+  *before* the server starts, through GitHub's API. They are then pushed every
+  cycle as consistent snapshots (`scripts/sqlite-snapshot.mjs`). Copying the
+  file back over the live one used to swap it out from under the server, so
+  sign-ups and password changes after that point were silently lost at the
+  next restart.
+- Files deleted in `candor-data` are deleted on the server too. Logs, lock
+  folders, temp files and SQLite side files never sync in either direction.
+- On shutdown (a deploy, a restart, the idle sleep) the script pushes one
+  last time before stopping the server. `render.yaml` gives it 60 seconds.
+- Run only **one** Render service per `candor-data` repo. A second instance
+  becomes a third writer with its own copy of the accounts database.
+
+**Checking it:** `GET /api/ready` returns 200 once the first sync has landed
+and the accounts database opens, and 503 until then. It is public, but only
+reports three yes/no values. Signed in as the administrator,
+`GET /api/admin/sync-status` also shows when the last sync succeeded and the
+last problem, which stays visible after later successful syncs. The
+script's own log is at `/data/state/render-start.log` inside the container and
+in Render's **Logs** tab. It no longer lives in `data/logs`, which made
+`candor-data` take a commit every two minutes.
 
 ## What's still out of scope
 
@@ -169,6 +194,17 @@ Set these on the Render service (all are listed in `render.yaml`):
 
 The old single-password gate (`CAREER_OPS_DASHBOARD_PASSWORD_*`) is ignored while
 multi-user mode is on.
+
+The server checks these when it starts. A missing or short
+`CANDOR_SESSION_SECRET`, or a `CANDOR_PUBLIC_URL` that isn't https, stops it
+with a clear message in the Logs tab, because the site would be unusable.
+Everything else that is missing (the encryption key, the admin email, an email
+service) is logged as a warning.
+
+Confirming an email address takes the link **and** the password chosen at
+sign-up. That way, someone who registers another person's address first can
+never end up owning the account: they have no access to the inbox, and the
+owner's own password is the one that gets activated.
 
 ### What users get
 
