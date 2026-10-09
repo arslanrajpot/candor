@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
+import { effectiveCliId, useAccess } from "@/components/access-provider";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Send, X, Loader2, Settings, RotateCcw, ArrowUpRight, Sparkles, Maximize2, Minimize2 } from "lucide-react";
@@ -183,6 +184,7 @@ export function AssistantConsole() {
   }, [requestFeedback, feedbackText]);
   useEffect(() => { if (!open) setAnnouncement(""); }, [open]);
   const router = useRouter();
+  const access = useAccess();
   const pathname = usePathname();
   const scrollRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -284,15 +286,15 @@ export function AssistantConsole() {
     function read() {
       try {
         const raw = localStorage.getItem(CONFIG_KEY);
-        setCliId(raw ? JSON.parse(raw).cliId || null : null);
+        setCliId(effectiveCliId(access, raw ? JSON.parse(raw).cliId || null : null));
       } catch {
-        setCliId(null);
+        setCliId(effectiveCliId(access, null));
       }
     }
     read();
     window.addEventListener("storage", read);
     return () => window.removeEventListener("storage", read);
-  }, []);
+  }, [access]);
 
   async function chatRequest(url: string, init?: RequestInit) {
     const response = await fetch(url, init);
@@ -535,11 +537,17 @@ export function AssistantConsole() {
         pipelineRef.current.refetch();
       },
       setApplyField: (idOrLabel, value) => applyRef.current.setAnswer(idOrLabel, value),
-      startApply: (u) => {
-        router.push("/apply");
-        setTimeout(() => applyRef.current.open(u), 60);
-      },
-      applyExplore: (patch, opts) => exploreRef.current.applyPatch(patch, opts),
+      // With accounts, the apply form-proxy and Explore are the administrator's:
+      // a user's "apply" opens the employer's page, and Explore isn't offered.
+      startApply: access.canVisit("/apply")
+        ? (u) => {
+            router.push("/apply");
+            setTimeout(() => applyRef.current.open(u), 60);
+          }
+        : (u) => {
+            window.open(u, "_blank", "noopener,noreferrer");
+          },
+      applyExplore: access.canVisit("/explore") ? (patch, opts) => exploreRef.current.applyPatch(patch, opts) : undefined,
       // A refused or failed write must not pass for a saved one: the route
       // answers 4xx/5xx with the reason, and resolveConfirm puts it on the card.
       writeProfile: (patch) =>
@@ -547,10 +555,12 @@ export function AssistantConsole() {
           if (!failure) router.refresh();
           return failure ? `Your profile was NOT saved: ${failure}.` : null;
         }),
-      writePortals: (roles, location) =>
-        postAssistantWrite("/api/portals", { roles, location }).then((failure) =>
-          failure ? `Your scan targets were NOT saved: ${failure}.` : null,
-        ),
+      writePortals: access.canVisit("/api/portals")
+        ? (roles, location) =>
+            postAssistantWrite("/api/portals", { roles, location }).then((failure) =>
+              failure ? `Your scan targets were NOT saved: ${failure}.` : null,
+            )
+        : undefined,
       writePersonalization: (patch) => {
         fetch("/api/personalization", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) })
           .then(async (r) => {
@@ -934,7 +944,7 @@ export function AssistantConsole() {
 
           {!cliId && (
             <Link
-              href="/config"
+              href={access.aiSetupHref}
               onClick={() => setOpen(false)}
               className="mx-4 mb-2 flex items-center gap-2 rounded-lg border border-border bg-surface/50 px-3 py-2 text-xs text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
             >

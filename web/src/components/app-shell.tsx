@@ -17,6 +17,7 @@ import { BetaBanner } from "@/components/beta/beta-banner";
 import { WorkerPills } from "@/components/jobs/worker-pills";
 import { UsageMeter } from "@/components/usage-meter";
 import { AccountMenu } from "@/components/account-menu";
+import { AccessProvider } from "@/components/access-provider";
 import { instrumentSerif } from "@/lib/fonts";
 import { BRAND } from "@/lib/brand";
 import { isPublicPage } from "@/lib/public-routes.mjs";
@@ -30,6 +31,8 @@ export type ShellAccount = {
   /** Multi-user mode: who is signed in decides the nav and what the sidebar shows. */
   multiUser?: boolean;
   isAdmin?: boolean;
+  /** Multi-user mode: the signed-in account's id (keys per-account browser storage). */
+  id?: string;
 };
 
 export function AppShell({
@@ -46,7 +49,9 @@ export function AppShell({
   // no assistant — a signed-out visitor has no data to load and would only hit
   // 401s from the providers.
   if (isPublicPage(pathname)) return <main className="min-h-screen">{children}</main>;
+  const access = { multiUser: Boolean(account.multiUser), isAdmin: !account.multiUser || Boolean(account.isAdmin), accountId: account.id ?? "" };
   return (
+    <AccessProvider value={access}>
     <JobsProvider>
       <PipelineProvider>
       <ApplyProvider>
@@ -99,7 +104,7 @@ export function AppShell({
               </div>
               <ThemeToggle showLabel />
               <div className="px-1">
-                <span className={`${instrumentSerif.className} text-sm text-faint`}>local-first · v0</span>
+                <span className={`${instrumentSerif.className} text-sm text-faint`}>{account.multiUser ? "v0" : "local-first · v0"}</span>
               </div>
             </div>
           </div>
@@ -114,5 +119,6 @@ export function AppShell({
       </ApplyProvider>
       </PipelineProvider>
     </JobsProvider>
+    </AccessProvider>
   );
 }

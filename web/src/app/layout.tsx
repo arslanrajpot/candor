@@ -23,6 +23,7 @@ function shellAccount(): ShellAccount {
       canSignOut: Boolean(user),
       multiUser: true,
       isAdmin: user?.role === "admin",
+      id: user?.id ?? "",
     };
   }
   const owner = currentOwner();

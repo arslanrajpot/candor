@@ -23,6 +23,8 @@ import { PIPELINE_TABS, pipelineQuery, pipelineTab } from "@/lib/pipeline-naviga
 import { COMPARE_MAX } from "@/lib/pipeline-compare.mjs";
 import { postingHref, postingLabel } from "@/lib/posting-url.mjs";
 import { trackerCsv, trackerCsvFilename } from "@/lib/tracker-csv.mjs";
+import { useAccess } from "@/components/access-provider";
+import { QuickEvaluate } from "@/components/quick-evaluate";
 
 type Tab = (typeof PIPELINE_TABS)[number];
 
@@ -444,6 +446,9 @@ export function PipelineView({
 // Empty inbox. Self-sufficient for the mainstream user (a primary in-web action),
 // honest for devs (the CLI/file path stays, demoted to progressive transparency).
 function InboxEmpty({ tracked }: { tracked: number }) {
+  // With accounts, scans (Explore, the CLI) are the administrator's: a regular
+  // user fills the pipeline by evaluating postings they paste.
+  const canExplore = useAccess().canVisit("/explore");
   return (
     <div className="dot-bg mt-4 overflow-hidden rounded-2xl border border-border bg-surface/50 bg-origin-border bg-gradient-to-tr from-brand/10 via-transparent to-transparent shadow-lg">
       <div className="flex items-center gap-2 border-b border-foreground/10 px-5 py-3">
@@ -465,17 +470,28 @@ function InboxEmpty({ tracked }: { tracked: number }) {
             {tracked === 1 ? "is" : "are"} under All.
           </p>
         )}
-        <p className="mx-auto mt-2 max-w-sm text-sm text-muted">Find roles that match your CV — free, no tokens spent.</p>
-        <Link
-          href="/explore?run=1"
-          className="mt-5 inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-brand-foreground shadow-sm transition-all duration-200 hover:bg-brand-200 hover:-translate-y-0.5 hover:shadow-md"
-        >
-          <Compass className="size-4" /> {tracked > 0 ? "Run a free scan" : "Run your first free scan"} <ArrowRight className="size-4" />
-        </Link>
-        <p className="mx-auto mt-4 max-w-sm text-xs text-muted">
-          Prefer the terminal? Run <code className="rounded bg-surface-hover px-1 py-0.5 font-mono">career-ops scan</code>, or add job URLs to{" "}
-          <code className="rounded bg-surface-hover px-1 py-0.5 font-mono">data/pipeline.md</code>.
-        </p>
+        {canExplore ? (
+          <>
+            <p className="mx-auto mt-2 max-w-sm text-sm text-muted">Find roles that match your CV — free, no tokens spent.</p>
+            <Link
+              href="/explore?run=1"
+              className="mt-5 inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-brand-foreground shadow-sm transition-all duration-200 hover:bg-brand-200 hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <Compass className="size-4" /> {tracked > 0 ? "Run a free scan" : "Run your first free scan"} <ArrowRight className="size-4" />
+            </Link>
+            <p className="mx-auto mt-4 max-w-sm text-xs text-muted">
+              Prefer the terminal? Run <code className="rounded bg-surface-hover px-1 py-0.5 font-mono">career-ops scan</code>, or add job URLs to{" "}
+              <code className="rounded bg-surface-hover px-1 py-0.5 font-mono">data/pipeline.md</code>.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
+              Paste a job posting&apos;s link to get an honest fit report. It&apos;s added here with its score.
+            </p>
+            <QuickEvaluate page="/pipeline" className="mx-auto mt-5 max-w-xl text-left" />
+          </>
+        )}
       </div>
     </div>
   );

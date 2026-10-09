@@ -13,6 +13,7 @@ import { FollowUpCard, type FollowUp } from "@/components/home/follow-up-card";
 import { DecisionCard } from "@/components/home/decision-card";
 import type { CardReason } from "@/lib/machine-summary.mjs";
 import { QuickEvaluate } from "@/components/quick-evaluate";
+import { useAccess } from "@/components/access-provider";
 import { FollowupsDueSectionSkeleton } from "@/components/page-loading-skeletons";
 import { scoreNum } from "@/lib/format";
 import { pickAwaitingDecision, groupAwaiting } from "@/lib/home/awaiting.mjs";
@@ -137,6 +138,9 @@ export function TodayDashboard({
     awaitingCount: awaiting.length,
   });
   const allClear = mayClaimAllClear(heroState);
+  // With accounts, the market scan (Explore) is the administrator's; everyone
+  // else starts from a job link they paste.
+  const canExplore = useAccess().canVisit("/explore");
   const missingSources = missingSourceLabel({ followupsError, freshError });
   // Printed instead of the raw state: refetch() leaves the previous count in
   // place when a source fails, so `overdue` can still hold a number from before
@@ -189,20 +193,25 @@ export function TodayDashboard({
               : heroState === "queue-partial"
                 ? `${missingSources} could not be read, so this may be missing work. What loaded is below.`
                 : allClear
-                  ? "I'll keep scanning the market in the background and surface anything that fits."
+                  ? canExplore
+                    ? "I'll keep scanning the market in the background and surface anything that fits."
+                    : "Paste a job link below and you'll get an honest read on how well you fit."
                   : followupsEnabled
                     ? "Your action queue for today — discovery and follow-ups, in one place."
                     : "Your action queue for today, in one place."}
           </p>
           <div className="mt-6 flex flex-wrap gap-2.5">
-            <Link href="/explore" className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-brand-foreground transition hover:bg-brand-200 max-sm:min-h-[44px]">
-              Find new roles <ArrowRight className="size-4" />
-            </Link>
+            {canExplore && (
+              <Link href="/explore" className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-brand-foreground transition hover:bg-brand-200 max-sm:min-h-[44px]">
+                Find new roles <ArrowRight className="size-4" />
+              </Link>
+            )}
             <Link href="/pipeline" className="inline-flex items-center gap-2 rounded-full border border-border px-5 py-2.5 text-sm font-medium text-foreground transition hover:border-brand/40 hover:text-brand max-sm:min-h-[44px]">
               Open pipeline
             </Link>
           </div>
-          {inBetween && <QuickEvaluate />}
+          {/* Always within reach: evaluating a posting is the core action, not just a setup step. */}
+          {(inBetween || !canExplore) && <QuickEvaluate />}
         </div>
       </section>
 
@@ -282,7 +291,7 @@ export function TodayDashboard({
               <DiscoveryCard key={o.url} offer={o} inPipeline={inboxUrls.has(o.url)} />
             ))}
           </div>
-          {fresh.length > 6 && (
+          {fresh.length > 6 && canExplore && (
             <Link href="/explore?view=fresh" className="mt-3 inline-flex items-center text-sm text-muted transition hover:text-brand max-sm:min-h-[44px]">
               See all {freshCount} →
             </Link>
@@ -294,7 +303,15 @@ export function TodayDashboard({
         <div className="mt-8 rounded-2xl border border-border bg-surface/30 px-6 py-10 text-center">
           <Sparkles className="mx-auto size-6 text-brand" />
           <p className="mx-auto mt-3 max-w-md text-sm text-muted">
-            Nothing needs you right now. Run a <Link href="/explore" className="text-brand hover:underline">free scan</Link> to surface this week&apos;s roles, or check your <Link href="/pipeline" className="text-brand hover:underline">pipeline</Link>.
+            {canExplore ? (
+              <>
+                Nothing needs you right now. Run a <Link href="/explore" className="text-brand hover:underline">free scan</Link> to surface this week&apos;s roles, or check your <Link href="/pipeline" className="text-brand hover:underline">pipeline</Link>.
+              </>
+            ) : (
+              <>
+                Nothing needs you right now. Paste a job link above to evaluate it, or check your <Link href="/pipeline" className="text-brand hover:underline">pipeline</Link>.
+              </>
+            )}
           </p>
         </div>
       )}

@@ -11,6 +11,7 @@ import { instrumentSerif } from "@/lib/fonts";
 import { cvReadiness, parseCvStream, type CvSeed } from "@/lib/cv/quality";
 import { ingestErrorMessage } from "@/lib/cv/ingest-error.mjs";
 import { DEFAULT_FILTERS, filtersToParams } from "@/lib/explore";
+import { effectiveCliId, useAccess } from "@/components/access-provider";
 
 type Phase = "input" | "parsing" | "review" | "saving" | "error";
 
@@ -30,6 +31,7 @@ const STYLE = `
 
 export function CvIngest({ onSaved }: { onSaved?: () => void }) {
   const router = useRouter();
+  const access = useAccess();
   const [phase, setPhase] = useState<Phase>("input");
   const [paste, setPaste] = useState("");
   const [over, setOver] = useState(false);
@@ -100,7 +102,7 @@ export function CvIngest({ onSaved }: { onSaved?: () => void }) {
     }
     // Pasted text is already readable. Same path as a .md/.txt drop — no CLI.
     // (PDF/DOCX still need a CLI below.)
-    const id = cliId();
+    const id = effectiveCliId(access, cliId());
     if (!id) {
       setSeed(null);
       setMd(trimmed);
@@ -132,7 +134,7 @@ export function CvIngest({ onSaved }: { onSaved?: () => void }) {
       return;
     }
     // PDF/other → the user's CLI parses it. Needs a configured CLI.
-    const id = cliId();
+    const id = effectiveCliId(access, cliId());
     if (!id) {
       setErr("needs-cli");
       setPhase("error");
@@ -166,6 +168,13 @@ export function CvIngest({ onSaved }: { onSaved?: () => void }) {
       return;
     }
     onSaved?.();
+    // With accounts, Explore (the market scan) is the administrator's: a regular
+    // user goes home, where the next step is evaluating a job they paste.
+    if (!access.canVisit("/explore")) {
+      router.push("/");
+      router.refresh();
+      return;
+    }
     // WOW #1 — land in the Explorer with the CV-derived filters in the URL + run=1,
     // so the Explorer auto-fires the FREE scan itself (robust, no push/replaceState race).
     // GENEROUS first scan so it never comes back empty (that would kill the wow): roles
@@ -216,7 +225,7 @@ export function CvIngest({ onSaved }: { onSaved?: () => void }) {
             </button>
             <input ref={fileRef} type="file" accept=".pdf,.md,.markdown,.txt,.docx" hidden onChange={(e) => e.target.files?.[0] && ingestFile(e.target.files[0])} />
             <span className="inline-flex items-center gap-1 text-[11px] text-faint">
-              <Lock className="size-3" /> Stays on your machine. Parsed by your own AI.
+              <Lock className="size-3" /> {access.multiUser ? "Private to your account. Read by the AI you set up." : "Stays on your machine. Parsed by your own AI."}
             </span>
             <button
               type="button"
@@ -232,9 +241,13 @@ export function CvIngest({ onSaved }: { onSaved?: () => void }) {
           (err === "needs-cli" ? (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[13px] text-amber-700 dark:text-amber-300">
               <AlertTriangle className="size-3.5 shrink-0" />
-              <span>To read a PDF or Word file, connect an AI CLI in Config. Paste or drop .md / .txt to start without one.</span>
-              <Link href="/config" className="ml-auto inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 font-medium text-amber-700 transition hover:bg-amber-500/30 dark:text-amber-200">
-                Connect your AI CLI <ArrowRight className="size-3.5" />
+              <span>
+                {access.multiUser
+                  ? "To read a PDF or Word file, set up AI on the AI access page. Paste or drop .md / .txt to start without it."
+                  : "To read a PDF or Word file, connect an AI CLI in Config. Paste or drop .md / .txt to start without one."}
+              </span>
+              <Link href={access.aiSetupHref} className="ml-auto inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2.5 py-1 font-medium text-amber-700 transition hover:bg-amber-500/30 dark:text-amber-200">
+                {access.multiUser ? "Set up AI" : "Connect your AI CLI"} <ArrowRight className="size-3.5" />
               </Link>
             </div>
           ) : (

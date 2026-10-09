@@ -10,7 +10,7 @@ import { estimateRunCost, formatRunCostEstimate } from "@/lib/run-cost-estimate.
 // Auto-pipeline, one click: paste a job URL → fire a real evaluation worker
 // (the same kind:"evaluate" that runs modes/oferta.md + writes the A–F report +
 // tracker row). The worker pills + assistant cards show progress.
-export function QuickEvaluate() {
+export function QuickEvaluate({ page = "/", className = "mt-7" }: { page?: string; className?: string } = {}) {
   const { jobs, startJob } = useJobs();
   const [url, setUrl] = useState("");
   const [hint, setHint] = useState("");
@@ -39,7 +39,7 @@ export function QuickEvaluate() {
   }
 
   function fire() {
-    startJob({ title: "Evaluate · pasted URL", subtitle: u, kind: "evaluate", input: u, page: "/" });
+    startJob({ title: "Evaluate · pasted URL", subtitle: u, kind: "evaluate", input: u, page });
     setConfirming(false);
     setUrl("");
     setHint("Evaluating — watch it in the Workers tray.");
@@ -48,7 +48,7 @@ export function QuickEvaluate() {
   const estimate = useMemo(() => estimateRunCost(jobs, "evaluate"), [jobs]);
 
   return (
-    <div className="mt-7">
+    <div className={className}>
       <div className="flex max-w-xl items-center gap-2 rounded-full border border-border bg-surface/70 py-1.5 pl-4 pr-1.5 shadow-sm focus-within:border-brand/50">
         <Sparkles className="size-4 shrink-0 text-brand/70" />
         <input

@@ -1,9 +1,12 @@
 "use client";
 
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Send, Lock } from "lucide-react";
+import { Send, Lock, ExternalLink, Check } from "lucide-react";
 import { useJobs } from "@/components/jobs/job-store";
 import { useApply } from "@/components/apply/apply-provider";
+import { useAccess } from "@/components/access-provider";
+import { statusWriteError } from "@/lib/home/status-result.mjs";
 
 // The "Apply" CTA. Brand fill only when the score is at/above the apply line
 // and legitimacy is not caution (#4206). Enabled ONLY when the tailored CV
@@ -26,6 +29,7 @@ export function ApplyButton({
   const router = useRouter();
   const { jobs } = useJobs();
   const apply = useApply();
+  const canProxy = useAccess().canVisit("/apply");
 
   const pdfJobDone = jobs.some((j) => j.kind === "pdf" && j.input === n && j.status === "done");
   const hasUrl = !!url && /^https?:\/\//i.test(url);
@@ -43,6 +47,10 @@ export function ApplyButton({
       </button>
     );
   }
+  // With accounts, the form-proxy (a browser driven on the server) is the
+  // administrator's. Everyone else applies on the employer's own site, then
+  // records it here.
+  if (!canProxy) return <ApplyOnSite n={n} url={url!} quiet={quiet} />;
   return (
     <button
       type="button"
@@ -69,5 +77,72 @@ export function ApplyButton({
     >
       <Send className="size-3.5" /> Apply
     </button>
+  );
+}
+
+function ApplyOnSite({ n, url, quiet }: { n: string; url: string; quiet: boolean }) {
+  const router = useRouter();
+  const [opened, setOpened] = useState(false);
+  const [state, setState] = useState<"idle" | "saving" | "done">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const saving = useRef(false);
+
+  async function markApplied() {
+    if (saving.current) return;
+    saving.current = true;
+    setState("saving");
+    setError(null);
+    try {
+      const response = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n, status: "Applied" }) });
+      const result = await response.json().catch(() => null);
+      const failure = statusWriteError(response.ok, result, "Applied");
+      if (failure) {
+        setError(failure);
+        setState("idle");
+        return;
+      }
+      setState("done");
+      router.refresh();
+    } catch {
+      setError("Could not confirm the change. Check your pipeline, then retry.");
+      setState("idle");
+    } finally {
+      saving.current = false;
+    }
+  }
+
+  const base = "inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-medium transition-colors max-sm:min-h-[44px]";
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => setOpened(true)}
+        title="Opens the employer's application page in a new tab. You fill it in and submit it yourself."
+        className={
+          quiet
+            ? `${base} border border-border bg-transparent text-muted hover:border-foreground/20 hover:text-foreground`
+            : `${base} bg-brand text-brand-foreground shadow-sm hover:bg-brand-200`
+        }
+      >
+        <Send className="size-3.5" /> Apply <ExternalLink className="size-3" aria-hidden="true" />
+      </a>
+      {opened && state !== "done" ? (
+        <button type="button" onClick={markApplied} disabled={state === "saving"} className={`${base} border border-border text-foreground hover:border-brand/40 hover:text-brand disabled:opacity-60`}>
+          {state === "saving" ? "Saving…" : "Mark as applied"}
+        </button>
+      ) : null}
+      {state === "done" ? (
+        <span role="status" className="inline-flex items-center gap-1 text-xs text-brand-text">
+          <Check className="size-3.5" /> Marked applied
+        </span>
+      ) : null}
+      {error ? (
+        <span role="alert" className="text-xs text-red-500">
+          {error}
+        </span>
+      ) : null}
+    </span>
   );
 }
