@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
-import { careerOpsRoot, rootScript } from "@/lib/career-ops";
+import { careerOpsRoot, doctorState, rootScript, scriptEnv, workspaceScansCompanies } from "@/lib/career-ops";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +11,13 @@ const UNAVAILABLE = { available: false, onboardingNeeded: false, missing: [], wa
 // source of truth the CLI uses to decide onboarding. We never reimplement the
 // prerequisite list; we read the core's verdict.
 export async function GET() {
+  // A signed-in user's workspace (accounts on): the core doctor checks the whole
+  // install (browsers, the owner's scanners), which is the administrator's
+  // business. Their setup is just their own files, which doctorState() reads.
+  if (!workspaceScansCompanies()) {
+    const { onboardingNeeded, missing, required } = doctorState();
+    return Response.json({ available: true, onboardingNeeded, missing, required, warnings: [] });
+  }
   const root = careerOpsRoot();
   const doctor = rootScript("doctor");
   if (!fs.existsSync(doctor)) {
@@ -25,7 +32,7 @@ export async function GET() {
   // "Doctor didn't answer" must surface as available:false, never as a clean
   // bill of health.
   const { failed, stdout } = await new Promise<{ failed: boolean; stdout: string }>((resolve) => {
-    execFile(process.execPath, [doctor, "--json"], { cwd: root, timeout: 10_000, windowsHide: true }, (err, out) =>
+    execFile(process.execPath, [doctor, "--json"], { cwd: root, env: scriptEnv(), timeout: 10_000, windowsHide: true }, (err, out) =>
       resolve({ failed: !!err || !(out ?? "").trim(), stdout: out || "" }),
     );
   });
@@ -35,7 +42,7 @@ export async function GET() {
     // A payload without the verdict is not a verdict: `!!undefined` would read
     // it as "no onboarding needed", the same false all-clear by another road.
     if (typeof j?.onboardingNeeded !== "boolean") throw new Error("doctor --json without onboardingNeeded");
-    return Response.json({ available: true, onboardingNeeded: j.onboardingNeeded, missing: j.missing ?? [], warnings: j.warnings ?? [] });
+    return Response.json({ available: true, onboardingNeeded: j.onboardingNeeded, missing: j.missing ?? [], required: ["cv.md", "config/profile.yml", "modes/_profile.md", "portals.yml"], warnings: j.warnings ?? [] });
   } catch {
     return Response.json(UNAVAILABLE);
   }

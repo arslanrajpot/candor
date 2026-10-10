@@ -327,10 +327,21 @@ export function portalsConfigPath(root = careerOpsRoot(), env: NodeJS.ProcessEnv
   return override ? path.resolve(override) : path.join(root, "portals.yml");
 }
 
+/**
+ * Whether the signed-in account sets its own scan targets. With accounts on, a
+ * regular user's workspace has no portals.yml and no way to make one (Portals
+ * and Explore are the administrator's), so it can't be a setup step for them.
+ */
+export function workspaceScansCompanies(): boolean {
+  return currentTenant(ownerDataRoot()).kind !== "user";
+}
+
 export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "inbox">): {
   phase: LifecyclePhase;
   onboardingNeeded: boolean;
   missing: string[];
+  /** The prerequisites that apply to this account. */
+  required: string[];
   hasCv: boolean;
   hasData: boolean;
 } {
@@ -353,7 +364,7 @@ export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "i
     ["config/profile.yml", "config/profile.yml"],
     ["modes/_profile.md", "modes/_profile.md"],
     ["portals.yml", "portals.yml"],
-  ];
+  ].filter(([rel]) => rel !== "portals.yml" || workspaceScansCompanies());
   const missing = prereqs
     .filter(([rel]) => {
       if (rel === "portals.yml") {
@@ -373,7 +384,7 @@ export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "i
     (snapshot?.inbox ?? readInbox()).some((j) => !j.done);
   const onboardingNeeded = missing.length > 0;
   const phase: LifecyclePhase = !hasCv && !hasData ? "first-run" : onboardingNeeded ? "in-between" : "established";
-  return { phase, onboardingNeeded, missing, hasCv, hasData };
+  return { phase, onboardingNeeded, missing, required: prereqs.map(([, label]) => label), hasCv, hasData };
 }
 
 export type PipelineSummary = {

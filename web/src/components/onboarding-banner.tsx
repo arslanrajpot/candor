@@ -1,6 +1,7 @@
 "use client";
 
 
+import { effectiveCliId, useAccess } from "@/components/access-provider";
 import { BRAND } from "@/lib/brand";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -30,14 +31,16 @@ export function OnboardingBanner() {
   const [d, setD] = useState<Doctor | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [cli, setCli] = useState(true); // assume until read (avoid CTA flash)
+  const access = useAccess();
 
   useEffect(() => {
-    setCli(hasCli());
+    setCli(Boolean(effectiveCliId(access, hasCli() ? "saved" : null)));
+    // A refused or failed check says nothing: an error body is not a verdict.
     fetch("/api/doctor")
-      .then((r) => r.json())
-      .then(setD)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => setD(body && typeof body.onboardingNeeded === "boolean" ? body : null))
       .catch(() => {});
-  }, []);
+  }, [access]);
 
   if (dismissed || !d || !d.onboardingNeeded) return null;
   const items = d.missing.map((m) => LABELS[m] ?? m);
@@ -55,7 +58,7 @@ export function OnboardingBanner() {
       </button>
       <h2 className="font-display text-xl text-landing">Let&apos;s finish setting you up</h2>
       <p className="mt-1.5 max-w-xl text-sm text-muted">
-        career-ops works best when it knows you. We still need {items.join(", ")}.{" "}
+        {BRAND.name} works best when it knows you. We still need {items.join(", ")}.{" "}
         <span className="text-foreground">No YAML to edit</span> — answer in plain language and the assistant writes it
         for you.
       </p>
@@ -70,10 +73,10 @@ export function OnboardingBanner() {
         // The assistant needs a CLI to run — without one the kickoff would silently
         // drop. Send them to connect one first.
         <Link
-          href="/config"
+          href={access.aiSetupHref}
           className="mt-4 inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-medium text-brand-foreground transition-colors hover:bg-brand-200"
         >
-          <Settings className="size-4" /> Connect your AI CLI to get started
+          <Settings className="size-4" /> {access.multiUser ? "Set up AI to get started" : "Connect your AI CLI to get started"}
         </Link>
       )}
     </div>

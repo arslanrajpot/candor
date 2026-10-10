@@ -32,7 +32,6 @@ const ADMIN_ONLY_PREFIXES = [
   "/scheduled-scans",
   "/api/scheduled-jobs",
   "/api/scheduler",
-  "/api/doctor",
   "/api/dashboard-session",
   // The sidebar usage meter reads the server account's own Claude Code logs.
   "/api/usage",

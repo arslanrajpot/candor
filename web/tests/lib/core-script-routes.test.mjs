@@ -160,6 +160,7 @@ test("doctor still relays a real verdict, including that onboarding is needed", 
     available: true,
     onboardingNeeded: true,
     missing: ["cv.md"],
+    required: ["cv.md", "config/profile.yml", "modes/_profile.md", "portals.yml"],
     warnings: ["w"],
   });
 });

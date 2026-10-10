@@ -1,5 +1,6 @@
 "use client";
 
+import { effectiveCliId, useAccess } from "@/components/access-provider";
 import { useCallback, useEffect, useState } from "react";
 import { Sparkles, Check, Circle, CircleDashed } from "lucide-react";
 import { readSavedCliId } from "@/lib/saved-cli";
@@ -11,7 +12,9 @@ import { readSavedCliId } from "@/lib/saved-cli";
 // (co-onboarding-changed) and after every finished worker (co-job-done), so a
 // section flips to filled the moment its confirm card is accepted.
 
-type Doctor = { available: boolean; onboardingNeeded: boolean; missing: string[] };
+// `required`: the prerequisites that apply to this account (with accounts, a
+// regular user has no scan targets to set, so portals.yml isn't one of them).
+type Doctor = { available: boolean; onboardingNeeded: boolean; missing: string[]; required?: string[] };
 type Section = { id: string; heading: string; state: "filled" | "template" | "missing" };
 
 // The same four keys /api/doctor reports in `missing`, so the panel cannot
@@ -35,16 +38,21 @@ export function OnboardingProgress({ compact = false }: { compact?: boolean }) {
   const [doctor, setDoctor] = useState<Doctor | null>(null);
   const [sections, setSections] = useState<Section[] | null>(null);
   const [cli, setCli] = useState(true);
+  const access = useAccess();
 
   const refetch = useCallback(() => {
-    fetch("/api/doctor").then((r) => r.json()).then(setDoctor).catch(() => {});
+    // A refused or failed check says nothing: an error body is not a verdict.
+    fetch("/api/doctor")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => setDoctor(body && typeof body.onboardingNeeded === "boolean" ? body : null))
+      .catch(() => {});
     // A failed read keeps `sections` null (the panel says nothing): an empty
     // list would count as "every section done" and hide the panel.
     fetch("/api/personalization").then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((d) => setSections(Array.isArray(d.sections) ? d.sections : null)).catch(() => setSections(null));
   }, []);
 
   useEffect(() => {
-    setCli(hasCli());
+    setCli(Boolean(effectiveCliId(access, hasCli() ? "saved" : null)));
     refetch();
     window.addEventListener("co-onboarding-changed", refetch);
     window.addEventListener("co-job-done", refetch);
@@ -52,21 +60,22 @@ export function OnboardingProgress({ compact = false }: { compact?: boolean }) {
       window.removeEventListener("co-onboarding-changed", refetch);
       window.removeEventListener("co-job-done", refetch);
     };
-  }, [refetch]);
+  }, [refetch, access]);
 
   if (!doctor || !sections) return null;
   // doctor.available=false means "could not determine" — say nothing rather than guess.
   if (!doctor.available) return null;
 
   const missing = new Set(doctor.missing);
+  const prereqs = doctor.required ? PREREQS.filter((p) => doctor.required!.includes(p.key)) : PREREQS;
   const generic = sections.filter((s) => s.state !== "filled");
-  const prereqDone = PREREQS.filter((p) => !missing.has(p.key)).length;
-  const total = PREREQS.length + sections.length;
+  const prereqDone = prereqs.filter((p) => !missing.has(p.key)).length;
+  const total = prereqs.length + sections.length;
   const done = prereqDone + (sections.length - generic.length);
   if (done === total) return null; // fully personalized: the panel has done its job
 
   const asks = [
-    ...PREREQS.filter((p) => missing.has(p.key)).flatMap((p) => (p.ask ? [p.ask] : [])),
+    ...prereqs.filter((p) => missing.has(p.key)).flatMap((p) => (p.ask ? [p.ask] : [])),
     ...(generic.length ? [`my personalization (${generic.map((s) => s.heading.replace(/^## Your /, "").toLowerCase()).join(", ")})`] : []),
   ];
   const kickoff = `Let's finish setting me up. Still to do: ${asks.join("; ")}. Walk me through it like a recruiter building my brief — one or two things at a time, propose what you infer from my CV, and let me confirm each piece. Don't ask for anything already on file.`;
@@ -82,7 +91,7 @@ export function OnboardingProgress({ compact = false }: { compact?: boolean }) {
       </div>
 
       <ul className="mt-4 space-y-1.5 text-sm">
-        {PREREQS.map((p) => (
+        {prereqs.map((p) => (
           <Row key={p.key} state={missing.has(p.key) ? "missing" : "filled"} label={p.label} />
         ))}
         <li className="pt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-faint">personalization — what evaluations score against</li>
@@ -100,7 +109,8 @@ export function OnboardingProgress({ compact = false }: { compact?: boolean }) {
         </button>
       ) : (
         <p className="mt-4 text-xs text-muted">
-          Connect your AI CLI in <a href="/config" className="text-foreground underline-offset-2 hover:underline">Config</a> and the assistant fills this in with you.
+          {access.multiUser ? "Set up AI in " : "Connect your AI CLI in "}
+          <a href={access.aiSetupHref} className="text-foreground underline-offset-2 hover:underline">{access.aiSetupLabel}</a> and the assistant fills this in with you.
         </p>
       )}
     </aside>

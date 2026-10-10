@@ -171,7 +171,7 @@ test("outside a request there is no request store (so multi-user code fails clos
 // --- route policy ------------------------------------------------------------
 
 test("admin-only routes", () => {
-  for (const p of ["/admin", "/api/admin/users", "/apply", "/api/apply/drive", "/portals", "/api/portals/verify", "/scheduled-scans", "/api/scheduler", "/api/doctor", "/explore", "/pipeline/12/apply"]) {
+  for (const p of ["/admin", "/api/admin/users", "/apply", "/api/apply/drive", "/portals", "/api/portals/verify", "/scheduled-scans", "/api/scheduler", "/explore", "/pipeline/12/apply"]) {
     assert.equal(isAdminOnlyRoute(p), true, p);
   }
   for (const p of ["/", "/pipeline", "/pipeline/12", "/pipeline/12/cv-studio", "/cv", "/api/run", "/api/pipeline", "/applyx"]) {
