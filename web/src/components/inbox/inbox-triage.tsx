@@ -14,6 +14,7 @@ import { ShortlistTray, type ShortItem } from "./shortlist-tray";
 import { cn } from "@/lib/cn";
 import { estimateRunCost } from "@/lib/run-cost-estimate.mjs";
 import { createInboxSkipActions, queueInboxSkip } from "@/lib/inbox-skip-client.mjs";
+import { effectiveCliId, useAccess } from "@/components/access-provider";
 
 const SHORTLIST_KEY = "career-ops:shortlist";
 const HIDDEN_KEY = "career-ops:hidden";
@@ -49,6 +50,7 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
   const [writeError, setWriteError] = useState("");
   const [restoring, setRestoring] = useState(false);
   const [hasCli, setHasCli] = useState(false);
+  const access = useAccess();
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -63,7 +65,7 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
         setHidden(urls.filter((u) => pending.has(u)));
       }
       const c = localStorage.getItem(CONFIG_KEY);
-      setHasCli(!!(c && JSON.parse(c).cliId));
+      setHasCli(Boolean(effectiveCliId(access, c ? JSON.parse(c).cliId || null : null)));
     } catch {
       /* ignore */
     }

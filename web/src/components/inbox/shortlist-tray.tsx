@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "@/components/access-provider";
 import { useState } from "react";
 import Link from "next/link";
 import { ChevronDown, Coins, Settings, Sparkles, X } from "lucide-react";
@@ -119,11 +120,12 @@ function ConfirmScore({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const access = useAccess();
   if (!hasCli) {
     return (
       <div className="flex items-center gap-2 text-xs">
         <span className="text-muted">No AI configured.</span>
-        <Link href="/config" className="inline-flex items-center gap-1 rounded-full border border-brand/40 bg-brand-soft px-3 py-1.5 font-medium text-brand max-sm:min-h-[44px]">
+        <Link href={access.aiSetupHref} className="inline-flex items-center gap-1 rounded-full border border-brand/40 bg-brand-soft px-3 py-1.5 font-medium text-brand max-sm:min-h-[44px]">
           <Settings className="size-3.5" /> Set up
         </Link>
         <button type="button" onClick={onCancel} className="text-faint hover:text-foreground max-sm:min-h-[44px]">

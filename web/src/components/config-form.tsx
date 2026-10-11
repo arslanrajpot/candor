@@ -1,6 +1,7 @@
 "use client";
 
 
+import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import { useEffect, useState } from "react";
 import {
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { CadenceSettings } from "@/components/followups/cadence-settings";
+import { useAccess } from "@/components/access-provider";
 import { persistCliId, readSavedCliId } from "@/lib/saved-cli";
 import { keepIfInstalled, pickDefaultInstalled } from "@/lib/cli-pick.mjs";
 
@@ -38,6 +40,10 @@ const PROVIDERS = [
 const STORAGE_KEY = "career-ops:config";
 
 export function ConfigForm() {
+  // With accounts, a regular user's AI is set on the AI access page (their own
+  // key, a free provider or the company plan); the server picks the engine.
+  const access = useAccess();
+  const accountUser = access.multiUser && !access.isAdmin;
   const [mode, setMode] = useState<Mode>("cli");
   const [clis, setClis] = useState<Cli[] | null>(null);
   const [cliId, setCliId] = useState<string>("");
@@ -106,9 +112,24 @@ export function ConfigForm() {
     <div className="mx-auto max-w-2xl px-6 py-10">
       <h1 className="font-display text-2xl tracking-tight text-landing">Config</h1>
       <p className="mt-1 text-sm text-muted">
-        Run {BRAND.name} on your own AI, right on your computer. Your files stay on this machine; only the text being evaluated goes to the AI tool you choose.
+        {accountUser
+          ? `Display and follow-up preferences for your ${BRAND.name} workspace.`
+          : `Run ${BRAND.name} on your own AI, right on your computer. Your files stay on this machine; only the text being evaluated goes to the AI tool you choose.`}
       </p>
 
+      {accountUser ? (
+        <Link
+          href="/account"
+          className="mt-8 flex items-center justify-between gap-3 rounded-xl border border-border bg-surface/40 px-4 py-3.5 text-sm transition-colors hover:border-brand/40"
+        >
+          <span>
+            <span className="block font-medium text-foreground">AI for evaluations</span>
+            <span className="block text-muted">Add your Anthropic key, pick a free model, or ask for the company plan.</span>
+          </span>
+          <span className="shrink-0 font-medium text-brand">AI access →</span>
+        </Link>
+      ) : (
+      <>
       {/* Engine mode */}
       <label className="mt-8 mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted">
         AI Engine
@@ -285,6 +306,9 @@ export function ConfigForm() {
         )}
       </div>
 
+      </>
+      )}
+
       {/* Appearance / privacy */}
       <label className="mt-8 mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted">
         Appearance
@@ -327,7 +351,7 @@ export function ConfigForm() {
           {saved ? <Check className="size-4" /> : null}
           {saved ? "Saved" : "Save config"}
         </button>
-        <span className="text-xs text-faint">Local-first · on our roadmap</span>
+        {!accountUser && <span className="text-xs text-faint">Local-first · on our roadmap</span>}
       </div>
     </div>
   );

@@ -7,12 +7,14 @@ import { useJobs } from "@/components/jobs/job-store";
 import { formatTokenCount } from "@/lib/run-cost-estimate.mjs";
 import { costHistory, summarizeUsage } from "@/lib/usage-history.mjs";
 import { cn } from "@/lib/cn";
+import { useAccess } from "@/components/access-provider";
 
 function fmtUsd(usd: number): string {
   return `$${usd.toFixed(usd < 1 ? 3 : 2)}`;
 }
 
 export default function UsagePage() {
+  const access = useAccess();
   const { jobs } = useJobs();
   const summary = useMemo(() => summarizeUsage(jobs), [jobs]);
   const rows = useMemo(() => costHistory(jobs), [jobs]);
@@ -53,11 +55,24 @@ export default function UsagePage() {
         <Info className="mt-0.5 size-3.5 shrink-0" />
         <span>
           This is your browser&apos;s own run history, not a server ledger — it keeps at most the 40 most recent runs and lives only in this
-          browser (a different device or cleared site data starts over). For your AI CLI&apos;s account-wide rate-limit usage, see{" "}
-          <Link href="/config" className="underline-offset-2 hover:underline">
-            Config
-          </Link>
-          .
+          browser (a different device or cleared site data starts over).{" "}
+          {access.multiUser ? (
+            <>
+              What your account has spent this month against its limit is on{" "}
+              <Link href="/account" className="underline-offset-2 hover:underline">
+                AI access
+              </Link>
+              .
+            </>
+          ) : (
+            <>
+              For your AI CLI&apos;s account-wide rate-limit usage, see{" "}
+              <Link href="/config" className="underline-offset-2 hover:underline">
+                Config
+              </Link>
+              .
+            </>
+          )}
         </span>
       </div>
 
