@@ -1,5 +1,6 @@
 "use client";
 
+import { clearPersonalStorage } from "@/lib/account-storage.mjs";
 import { useState } from "react";
 import Link from "next/link";
 import { LogOut } from "lucide-react";
@@ -30,7 +31,11 @@ export function AccountMenu({
   async function signOut() {
     setSigningOut(true);
     try {
-      if (multiUser) await fetch("/api/account/logout", { method: "POST" });
+      if (multiUser) {
+        await fetch("/api/account/logout", { method: "POST" });
+        // The next person on this browser mustn't see this account's run history or chat.
+        clearPersonalStorage([window.localStorage, window.sessionStorage]);
+      }
       else await fetch("/api/dashboard-session", { method: "DELETE" });
     } finally {
       // Hard navigation: drop every client-side cache of the signed-in app.
