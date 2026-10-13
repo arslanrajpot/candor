@@ -52,3 +52,5 @@ jobs:
       - run: npm test
       - run: npx tsc --noEmit
       - run: npm run build
+      # Sign-up → confirm → first run → two users kept apart, against the build above.
+      - run: npm run test:e2e
