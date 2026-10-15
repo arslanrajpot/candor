@@ -124,3 +124,42 @@ test("account emails can go through Brevo or Resend's HTTP API (Render's free pl
     /brevo refused the email \(status 401\)/,
   );
 });
+
+// --- the server's user-run slot -------------------------------------------------
+
+test("a run slot is given back when the route stops before a run starts", async () => {
+  const { activeRunCount, claimRunSlot } = await import("../../src/lib/accounts/ai-runtime.mjs");
+  const env = { CANDOR_MAX_CONCURRENT_USER_RUNS: "1" };
+  const before = activeRunCount();
+  let released = 0;
+  const first = claimRunSlot({ env, onRelease: () => released++ });
+  assert.ok(first);
+  assert.equal(claimRunSlot({ env }), null, "one slot: a second run waits");
+  first.abandon(); // e.g. the posting turned out to be closed
+  assert.equal(activeRunCount(), before);
+  assert.equal(released, 1);
+  first.abandon();
+  first.release();
+  assert.equal(released, 1, "released once only");
+  const again = claimRunSlot({ env });
+  assert.ok(again, "the next user can start right away");
+  again.release();
+});
+
+test("a started run keeps its slot until it ends; a spawn that threw doesn't leak it", async () => {
+  const { activeRunCount, claimRunSlot } = await import("../../src/lib/accounts/ai-runtime.mjs");
+  const env = { CANDOR_MAX_CONCURRENT_USER_RUNS: "1" };
+  const before = activeRunCount();
+  const running = claimRunSlot({ env });
+  running.spawned = true;
+  running.childAttached = true; // a process exists: it frees the slot when it closes
+  running.abandon();
+  assert.equal(activeRunCount(), before + 1, "abandon must not free a live run's slot");
+  running.release();
+
+  // Claimed and marked spawned, but the spawn threw: no process will ever free it.
+  const threw = claimRunSlot({ env, graceMs: 20 });
+  threw.spawned = true;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(activeRunCount(), before, "the grace timer frees a slot with no process");
+});

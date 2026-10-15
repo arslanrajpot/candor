@@ -72,6 +72,11 @@ export async function POST(req: Request) {
   // Multi-user mode: needs the user's own key or the company plan; Claude only.
   const ai = await authorizeAiRun("cv-ingest");
   if (ai instanceof Response) return ai;
+  // Every early exit from here on gives the AI run slot back.
+  const fail = (response: Response) => {
+    ai.abandon();
+    return response;
+  };
   const ctype = req.headers.get("content-type") || "";
   let cliId = "";
   let promptSource = "";
@@ -82,34 +87,34 @@ export async function POST(req: Request) {
     if (ctype.includes("application/json")) {
       // Capped read (256 KB): pasted text is cut to 24k characters anyway.
       const body = await readJsonObject<{ text?: string; cliId?: string }>(req);
-      if (!body) return Response.json({ error: "That text is too long or not valid. Paste the CV text only." }, { status: 400 });
+      if (!body) return fail(Response.json({ error: "That text is too long or not valid. Paste the CV text only." }, { status: 400 }));
       cliId = ai.forceClaude ? "claude" : body.cliId || "";
       const text = (body.text || "").trim();
-      if (!text) return Response.json({ error: "empty cv text" }, { status: 400 });
+      if (!text) return fail(Response.json({ error: "empty cv text" }, { status: 400 }));
       promptSource = TEXT_SRC(text);
     } else if (ctype.includes("multipart/form-data")) {
       // Refuse an oversized upload before buffering it; browsers always send the length.
       const length = Number(req.headers.get("content-length"));
-      if (!Number.isFinite(length) || length <= 0) return Response.json({ error: "Upload size unknown." }, { status: 411 });
-      if (length > MAX_CV_REQUEST_BYTES) return Response.json({ error: "That file is too large. Upload a CV under 10 MB." }, { status: 413 });
+      if (!Number.isFinite(length) || length <= 0) return fail(Response.json({ error: "Upload size unknown." }, { status: 411 }));
+      if (length > MAX_CV_REQUEST_BYTES) return fail(Response.json({ error: "That file is too large. Upload a CV under 10 MB." }, { status: 413 }));
       const form = await req.formData();
       cliId = ai.forceClaude ? "claude" : String(form.get("cliId") || "");
       const file = form.get("file");
-      if (!(file instanceof File)) return Response.json({ error: "no file" }, { status: 400 });
+      if (!(file instanceof File)) return fail(Response.json({ error: "no file" }, { status: 400 }));
       // Resolve first: if no CLI can run, that is the error to show, not the PDF
       // one below, which would wrongly say Claude is missing (#4607).
       resolved = resolveCliOrFallback(cliId);
-      if (!resolved) return Response.json(cliUnavailableError(cliId), { status: 404 });
+      if (!resolved) return fail(Response.json(cliUnavailableError(cliId), { status: 404 }));
       // Reading a PDF/DOCX from a path needs the CLI's file tool, which only Claude
       // is granted here. Tell non-Claude users plainly instead of failing opaquely.
       // Judged on the CLI that will actually run: a stale saved id falls back to
       // the sole installed CLI, and that may well be Claude.
       if (resolved.spec.id !== "claude" && /\.(pdf|docx)$/i.test(file.name)) {
-        return Response.json({ error: "PDF upload needs Claude Code — paste your CV text instead." }, { status: 400 });
+        return fail(Response.json({ error: "PDF upload needs Claude Code — paste your CV text instead." }, { status: 400 }));
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       const checked = checkCvUpload(file.name, bytes);
-      if ("error" in checked) return Response.json({ error: checked.error }, { status: 400 });
+      if ("error" in checked) return fail(Response.json({ error: checked.error }, { status: 400 }));
       const ext = checked.ext;
       // A signed-in user's run can only read inside their own folder, so their
       // upload goes there (removed after the run, like the system temp file).
@@ -120,16 +125,16 @@ export async function POST(req: Request) {
       fs.writeFileSync(tempFile, bytes, { mode: 0o600 }); // PII → owner-only
       promptSource = FILE_SRC(tempFile);
     } else {
-      return Response.json({ error: "unsupported content-type" }, { status: 400 });
+      return fail(Response.json({ error: "unsupported content-type" }, { status: 400 }));
     }
   } catch {
-    return Response.json({ error: "bad request" }, { status: 400 });
+    return fail(Response.json({ error: "bad request" }, { status: 400 }));
   }
 
   resolved ??= resolveCliOrFallback(cliId);
   if (!resolved) {
     if (tempFile) cleanupTemp(tempFile);
-    return Response.json(cliUnavailableError(cliId), { status: 404 });
+    return fail(Response.json(cliUnavailableError(cliId), { status: 404 }));
   }
   const { spec, binPath } = resolved;
   // The CLI actually running: fencing and argv below are keyed on it.
@@ -169,6 +174,7 @@ export async function POST(req: Request) {
     );
   } catch (e) {
     if (tempFile) cleanupTemp(tempFile); // never leak the CV temp if spawn throws sync
+    ai.abandon();
     return aiErrorResponse(e);
   }
 

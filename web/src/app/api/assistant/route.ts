@@ -53,6 +53,7 @@ export async function POST(req: Request) {
   if (ai instanceof Response) return ai;
   const resolved = resolveCliOrFallback(ai.forceClaude ? "claude" : requestedCliId);
   if (!resolved) {
+    ai.abandon();
     return new Response(JSON.stringify(cliUnavailableError(requestedCliId)), {
       status: 404,
       headers: { "Content-Type": "application/json" },
@@ -65,7 +66,10 @@ export async function POST(req: Request) {
 
   let convo: string;
   try { convo = buildConversationContext(body.history ?? []); }
-  catch { return Response.json({ error: "Invalid conversation history" }, { status: 400 }); }
+  catch {
+    ai.abandon();
+    return Response.json({ error: "Invalid conversation history" }, { status: 400 });
+  }
   const pageLine = pageContext
     ? `\n\nCURRENT PAGE (the user is looking at this right now): ${pageContext}\nWhen the user's message is ambiguous ("this", "it", "apply", "evaluate this", "draft it"), assume it refers to what's on the current page.`
     : "";
@@ -138,6 +142,7 @@ export async function POST(req: Request) {
     // Fencing refuses an argv that contradicts the capability record. Report it
     // in this route's own error shape rather than letting the throw escape POST
     // as an unhandled rejection and an unstructured 500.
+    ai.abandon();
     return aiErrorResponse(e);
   }
 

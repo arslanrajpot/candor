@@ -84,15 +84,23 @@ export type AiRunPlan = {
   forceClaude: boolean;
   /** Extra environment for the owner's provider runs (a user's is applied at spawn). */
   env: Record<string, string> | null;
+  /**
+   * Give the run slot back when the route stops before starting the run (a
+   * closed posting, a missing file…). Without it the slot stayed taken for a
+   * minute and every other user got "another run is in progress". A no-op once
+   * a run process exists (it is released when the run ends) and for the owner.
+   */
+  abandon: () => void;
 };
 
 export async function authorizeAiRun(kind: string): Promise<Response | AiRunPlan> {
   try {
     const launch = (await prepareAiRun({ adminRoot: ownerDataRoot(), kind })) as
-      | { owner?: boolean; cliId: "claude" | "provider"; env: Record<string, string> }
+      | { owner?: boolean; cliId: "claude" | "provider"; env: Record<string, string>; abandon?: () => void }
       | null;
-    if (!launch) return { cliId: null, forceClaude: false, env: null };
-    return { cliId: launch.cliId, forceClaude: launch.cliId === "claude", env: launch.owner ? launch.env : null };
+    if (!launch) return { cliId: null, forceClaude: false, env: null, abandon: () => {} };
+    const abandon = () => launch.abandon?.();
+    return { cliId: launch.cliId, forceClaude: launch.cliId === "claude", env: launch.owner ? launch.env : null, abandon };
   } catch (err) {
     return aiErrorResponse(err);
   }

@@ -42,6 +42,42 @@ function maxUserRuns(env) {
   return Number.isInteger(n) && n > 0 ? n : 1;
 }
 
+/** Runs currently holding a slot (for tests and the admin view). */
+export function activeRunCount() {
+  return activeUserRuns;
+}
+
+/**
+ * Take one of the server's user-run slots, or null when they're all in use.
+ * The slot is freed by release(): when the run's process ends, when the route
+ * stops before starting one (abandon), or after a minute if neither happened.
+ * "Started" means a child process exists (childAttached), not just that the
+ * launch was claimed: a spawn that throws leaves no process to free it.
+ */
+export function claimRunSlot({ env = process.env, onRelease = () => {}, graceMs = 60_000 } = {}) {
+  if (activeUserRuns >= maxUserRuns(env)) return null;
+  activeUserRuns += 1;
+  const slot = {
+    spawned: false,
+    childAttached: false,
+    released: false,
+    timer: null,
+    release() {
+      if (this.released) return;
+      this.released = true;
+      clearTimeout(this.timer);
+      activeUserRuns -= 1;
+      onRelease();
+    },
+    abandon() {
+      if (!this.childAttached) this.release();
+    },
+  };
+  slot.timer = setTimeout(() => slot.abandon(), graceMs);
+  slot.timer.unref?.();
+  return slot;
+}
+
 /**
  * Decide whether the current request may start an AI run. Returns null for the
  * owner (and whenever multi-user mode is off): owner runs are unchanged.
@@ -118,32 +154,12 @@ export async function prepareAiRun({ adminRoot, kind = "", env = process.env }) 
     }
   }
 
-  if (activeUserRuns >= maxUserRuns(env)) {
+  const slot = claimRunSlot({ env, onRelease: () => runToken && endRun(runToken) });
+  if (!slot) {
     if (runToken) endRun(runToken);
     throw new AiAccessError("Another AI run is in progress on the server. Please try again in a minute or two.", { status: 429, code: "busy" });
   }
-  activeUserRuns += 1;
-
-  const launch = {
-    tenant,
-    db,
-    cliId,
-    env: runEnv,
-    spawned: false,
-    released: false,
-    release() {
-      if (this.released) return;
-      this.released = true;
-      clearTimeout(this.timer);
-      activeUserRuns -= 1;
-      if (runToken) endRun(runToken);
-    },
-  };
-  // A route that prepares but then fails before spawning must not hold the slot.
-  launch.timer = setTimeout(() => {
-    if (!launch.spawned) launch.release();
-  }, 60_000);
-  launch.timer.unref?.();
+  const launch = Object.assign(slot, { tenant, db, cliId, env: runEnv });
   const store = currentRequestStore();
   if (store) pending.set(store, launch);
   return launch;
@@ -236,6 +252,8 @@ export function tenantSpawn(options, fencing, env = process.env) {
   return {
     options: next,
     onSpawn(child) {
+      // From here the child owns the slot: it is released when the run ends.
+      launch.childAttached = true;
       const done = () => launch.release();
       child.once("close", done);
       child.once("error", done);
