@@ -65,3 +65,40 @@ test("a failing child process is a miss, never a throw", async () => {
   };
   assert.equal(await prefetchJdText(URL_, "/root", { exec }), null);
 });
+
+// --- closed postings ------------------------------------------------------------
+
+test("a Workday posting that no longer takes applications is reported closed", async () => {
+  const text = `Applications closed (canApply: false)\nPosted: 2026-08-01\n\n${BODY}`;
+  const exec = fakeExec({ "browser-extract.mjs": () => ({ stdout: JSON.stringify({ url: URL_, title: "", text }) }) });
+  const got = await prefetchJdText(URL_, "/root", { exec, classify: null });
+  assert.equal(got.closed, "Applications closed (canApply: false)");
+});
+
+test("the core classifier's explicit closure verdicts count; its guesses don't", async () => {
+  const exec = fakeExec({ "fetch-jd.mjs": () => ({ stdout: BODY }) });
+  const closed = await prefetchJdText(URL_, "/root", { exec, classify: () => ({ result: "expired", code: "expired_body", reason: "pattern matched: no longer accepting" }) });
+  assert.equal(closed.closed, "pattern matched: no longer accepting");
+  const deadline = await prefetchJdText(URL_, "/root", { exec, classify: () => ({ result: "expired", code: "deadline_passed", reason: "application deadline passed: 2026-01-01" }) });
+  assert.match(deadline.closed, /deadline passed/);
+  for (const code of ["no_apply_control", "insufficient_content", "listing_page", "expired_body_soft"]) {
+    const got = await prefetchJdText(URL_, "/root", { exec, classify: () => ({ result: "expired", code, reason: code }) });
+    assert.equal(got.closed, null, code);
+  }
+});
+
+test("a live posting is not closed, and a broken classifier never blocks one", async () => {
+  const exec = fakeExec({ "fetch-jd.mjs": () => ({ stdout: BODY }) });
+  assert.equal((await prefetchJdText(URL_, "/root", { exec, classify: () => ({ code: "apply_control_visible" }) })).closed, null);
+  assert.equal((await prefetchJdText(URL_, "/root", { exec, classify: () => { throw new Error("boom"); } })).closed, null);
+});
+
+test("the real core classifier reads an explicit closed banner in a full posting", async () => {
+  const root = new URL("../../..", import.meta.url).pathname;
+  const text = `${BODY}\n\nThis job is no longer accepting applications.\n`;
+  const exec = fakeExec({ "fetch-jd.mjs": () => ({ stdout: text }) });
+  const got = await prefetchJdText(URL_, root, { exec });
+  assert.ok(got.closed, "expected the core classifier to see the closed banner");
+  const live = await prefetchJdText(URL_, root, { exec: fakeExec({ "fetch-jd.mjs": () => ({ stdout: BODY }) }) });
+  assert.equal(live.closed, null);
+});

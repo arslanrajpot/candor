@@ -15,6 +15,7 @@
 
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -51,13 +52,61 @@ export function landedOnSamePosting(requestedUrl, finalUrl) {
   }
 }
 
+// Our own extractors add this line when the ATS says the posting no longer takes
+// applications (browser-extract.mjs: Workday canApply:false, a filled Zoho record).
+const EXTRACTOR_CLOSED_LINE = /^Applications closed\b.*$/m;
+// The core liveness classifier's verdicts that are statements, not guesses: an
+// explicit "no longer accepting applications"-style banner, or a stated
+// application deadline that has passed. The weaker signals (no apply button, a
+// thin page) stay out: a false "closed" would hide a live job.
+const CLOSED_CODES = new Set(["expired_body", "deadline_passed"]);
+
+async function loadClassifier(root) {
+  const mod = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ pathToFileURL(path.join(root, "liveness-core.mjs")).href);
+  return mod.classifyLiveness;
+}
+
+/**
+ * Why a fetched posting is closed, or null. The text is a full posting body,
+ * so only explicit closure statements count.
+ * @param {string} text
+ * @param {string} url
+ * @param {((input: object) => {code: string, reason: string}) | null} classify
+ */
+export function closedReason(text, url, classify) {
+  const line = String(text).match(EXTRACTOR_CLOSED_LINE);
+  if (line) return line[0].trim();
+  if (!classify) return null;
+  try {
+    const verdict = classify({ status: 200, requestedUrl: url, finalUrl: url, bodyText: text });
+    return verdict && CLOSED_CODES.has(verdict.code) ? verdict.reason : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * @param {string} url
  * @param {string} root career-ops checkout (holds fetch-jd.mjs / browser-extract.mjs)
- * @param {{ exec?: typeof execFileAsync }} [deps] injectable for tests
- * @returns {Promise<{ text: string, via: "ats-api" | "browser" } | null>}
+ * @param {{ exec?: typeof execFileAsync, classify?: Function | null }} [deps] injectable for tests
+ * @returns {Promise<{ text: string, via: "ats-api" | "browser", closed: string | null } | null>}
+ *   `closed` explains why the posting is closed; the caller stops before spending anything.
  */
-export async function prefetchJdText(url, root, { exec = execFileAsync } = {}) {
+export async function prefetchJdText(url, root, deps = {}) {
+  const found = await fetchJdText(url, root, deps);
+  if (!found) return null;
+  let classify = deps.classify;
+  if (classify === undefined) {
+    try {
+      classify = await loadClassifier(root);
+    } catch {
+      classify = null; // no core checkout: the extractor line is still checked
+    }
+  }
+  return { ...found, closed: closedReason(found.text, url, classify) };
+}
+
+async function fetchJdText(url, root, { exec = execFileAsync } = {}) {
   if (!isHttpUrl(url)) return null;
 
   // Arguments go straight to the child (no shell), so a URL cannot inject a command.

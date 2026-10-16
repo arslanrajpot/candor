@@ -10,7 +10,7 @@ import { cliSubstitutionNotice, cliUnavailableError, providerRunnerResolution, r
 import { localISODate } from "@/lib/followups";
 import { accumulateTokens, createAgentTextJoiner, isFatalGenericStderr, killMsForKind, timeoutMessage } from "@/lib/run-cli-support.mjs";
 import { spawnHeadlessCli } from "@/lib/spawn-cli.mjs";
-import { careerOpsRoot, readMemory, findReportFile, readInbox, readScanDates, readLanguageConfig, scriptEnv } from "@/lib/career-ops";
+import { careerOpsRoot, readMemory, findReportFile, readInbox, readScanDates, readLanguageConfig, readProfileYaml, scriptEnv } from "@/lib/career-ops";
 import { resolvePdfPaths, type PdfPaths } from "@/lib/pdf-paths.mjs";
 import { renderAndMarkPdf, writeCvHtml, pdfRunOutcome } from "@/lib/pdf-render.mjs";
 import { createCvEnvelopeFilter, type CvEnvelope } from "@/lib/cv-envelope.mjs";
@@ -18,6 +18,9 @@ import { createReportEnvelopeFilter } from "@/lib/report-envelope.mjs";
 import { persistEvaluation, evaluateRunOutcome } from "@/lib/report-persist.mjs";
 import { buildPrompt, isShellSafeCompanyName } from "@/lib/run-prompts.mjs";
 import { prefetchJdText } from "@/lib/jd-prefetch.mjs";
+import { claudeModelForTier, spendTier } from "@/lib/spend-tier.mjs";
+import { parseGate } from "@/lib/eval-gates.mjs";
+import { parseUsageLine } from "@/lib/provider-usage.mjs";
 import { parseCoverRequest } from "@/lib/cover-brief.mjs";
 import { capabilitiesFor } from "@/lib/worker-capabilities.mjs";
 import { fencingReport, isCliAllowedForCapabilities } from "@/lib/cli-fencing.mjs";
@@ -34,9 +37,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 800; // a real oferta evaluation / pdf-mode CV tailoring + render is heavy and multi-step
 
 export async function POST(req: Request) {
-  const body = await readJsonObject<{ kind?: string; input?: string; cliId?: string; brief?: unknown }>(req);
+  const body = await readJsonObject<{ kind?: string; input?: string; cliId?: string; brief?: unknown; override?: unknown }>(req);
   if (!body) return new Response(JSON.stringify({ error: "bad json" }), { status: 400 });
   const { kind = "evaluate", input, cliId: requestedCliId, brief } = body;
+  // "Evaluate anyway" after the user's own blacklist or dealbreaker stopped a run.
+  const evaluateAnyway = kind === "evaluate" && body.override === "evaluate-anyway";
   if (!input || !requestedCliId) {
     return new Response(JSON.stringify({ error: "input and cliId required" }), { status: 400 });
   }
@@ -66,13 +71,18 @@ export async function POST(req: Request) {
     releaseInFlight();
     return ai;
   }
+  // Every early exit from here on gives back both the in-flight lock and the AI run slot.
+  const bail = () => {
+    releaseInFlight();
+    ai.abandon();
+  };
   // An evaluation can run on the model provider the user picked on the AI access
   // page: scripts/provider-eval.mjs makes one API call and speaks the same
   // plain-text protocol as an agent CLI, so everything below is unchanged.
   const resolved: CliResolution | null =
     ai.cliId === "provider" ? providerRunnerResolution() : resolveCliOrFallback(ai.forceClaude ? "claude" : requestedCliId);
   if (!resolved) {
-    releaseInFlight();
+    bail();
     return new Response(JSON.stringify(cliUnavailableError(requestedCliId)), {
       status: 404,
       headers: { "Content-Type": "application/json" },
@@ -84,7 +94,7 @@ export async function POST(req: Request) {
   const substitution = cliSubstitutionNotice(resolved);
   const capabilities = capabilitiesFor(kind);
   if (!isCliAllowedForCapabilities(cliId, capabilities)) {
-    releaseInFlight();
+    bail();
     return new Response(
       JSON.stringify({ error: `CLI '${cliId}' cannot run write-capable worker '${kind}' without a verified permission adapter.` }),
       { status: 400, headers: { "Content-Type": "application/json" } },
@@ -105,7 +115,7 @@ export async function POST(req: Request) {
     ? path.join(/* turbopackIgnore: true */ careerOpsRoot(), required)
     : "";
   if (required && !fs.existsSync(/* turbopackIgnore: true */ requiredPath)) {
-    releaseInFlight();
+    bail();
     return new Response(
       JSON.stringify({
         error: `This needs a complete career-ops checkout (${required}). CAREER_OPS_ROOT has data only — point it at a full checkout.`,
@@ -119,7 +129,7 @@ export async function POST(req: Request) {
   // typing. Refuse rather than sanitize: a silently rewritten name would repair the
   // wrong portal.
   if (kind === "fix-portal" && !isShellSafeCompanyName(input)) {
-    releaseInFlight();
+    bail();
     return new Response(
       JSON.stringify({ error: "That company name has characters I can't safely pass to the portal checker — rename it in portals.yml first." }),
       { status: 400, headers: { "Content-Type": "application/json" } },
@@ -129,7 +139,7 @@ export async function POST(req: Request) {
   // An A–F score is meaningless without a CV to score against — the CLI would
   // hallucinate a fit narrative and still emit a VERDICT. Require cv.md first.
   if ((kind === "evaluate" || kind === "pdf" || kind === "cover") && !fs.existsSync(path.join(careerOpsRoot(), "cv.md"))) {
-    releaseInFlight();
+    bail();
     return new Response(
       JSON.stringify({ error: "Add your CV first so I can score this against you — drop it on the home page." }),
       { status: 400, headers: { "Content-Type": "application/json" } },
@@ -147,7 +157,7 @@ export async function POST(req: Request) {
   if (kind === "pdf") {
     const pathsResult = resolvePdfPaths(input, today, careerOpsRoot(), findReportFile);
     if (!pathsResult.ok) {
-      releaseInFlight();
+      bail();
       return new Response(JSON.stringify({ error: pathsResult.error }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
@@ -158,7 +168,7 @@ export async function POST(req: Request) {
 
   const coverRequest = kind === "cover" ? parseCoverRequest({ input, brief, root: careerOpsRoot(), findReportFile }) : undefined;
   if (coverRequest && !coverRequest.ok) {
-    releaseInFlight();
+    bail();
     return new Response(JSON.stringify({ error: coverRequest.error }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
@@ -186,6 +196,17 @@ export async function POST(req: Request) {
   // JavaScript-rendered boards, so fetch it here with the core's own scripts and
   // hand the agent the text. A miss (null) keeps the old WebFetch path.
   const prefetched = kind === "evaluate" ? await prefetchJdText(input, careerOpsRoot()) : null;
+  // The posting itself says it's closed: stop here, before any AI run is paid for.
+  if (prefetched?.closed) {
+    bail();
+    return new Response(
+      JSON.stringify({
+        error: `This posting is closed (${prefetched.closed}), so it wasn't evaluated and nothing was spent. If you think it's still open, paste the job text instead.`,
+        code: "posting-closed",
+      }),
+      { status: 422, headers: { "Content-Type": "application/json" } },
+    );
+  }
   const prompt = buildPrompt({
     kind,
     input,
@@ -199,6 +220,7 @@ export async function POST(req: Request) {
     reportFile: pdfPaths?.reportFile ?? (coverRequest?.ok ? coverRequest.reportFile : undefined),
     coverBrief: coverRequest?.ok ? coverRequest.brief : undefined,
     profile: profileRef(careerOpsRoot()),
+    evaluateAnyway,
   });
 
   const isClaude = cliId === "claude";
@@ -215,7 +237,9 @@ export async function POST(req: Request) {
   // A CLI with its own structured stream gets the argv that turns it on, so its
   // stdout matches spec.parseEvent below; spec.args stays the plain-text argv the
   // envelope-parsing routes rely on.
-  const args = isClaude ? claudeCliArgs({ kind, prompt }) : (spec.streamArgs ?? spec.args)(prompt);
+  // Evaluations run on the model the profile's spend tier names.
+  const model = isClaude && kind === "evaluate" ? claudeModelForTier(spendTier(readProfileYaml())) : undefined;
+  const args = isClaude ? claudeCliArgs({ kind, prompt, model }) : (spec.streamArgs ?? spec.args)(prompt);
 
   // Tracker-mutating runs hold a write token so a row delete can't race their
   // merge (tracker.mjs delete doesn't yet share a lock with merge-tracker,
@@ -250,7 +274,7 @@ export async function POST(req: Request) {
     // of the process and acquireTrackerWrite blocks every later evaluate/pdf run:
     // a refused argv would take the tracker down with it.
     if (writeToken !== null) releaseTrackerWrite(writeToken);
-    releaseInFlight();
+    bail();
     return aiErrorResponse(e);
   }
   // Decode once on the stream, not per chunk. Buffer#toString() decodes each chunk
@@ -394,7 +418,12 @@ export async function POST(req: Request) {
       // and the PDF renders correctly server-side. Emit a throttled keepalive so
       // the stream never idles during the filtered phase. Unknown event types are
       // ignored by the client's switch, so this is safe for older tabs too.
+      // The end of the agent's output, kept to read a closing
+      // "needs_confirmation: {gate} …" line (lib/eval-gates.mjs). Both the
+      // structured and the plain-text paths pass through here.
+      let gateScan = "";
       const sendAgentText = (text: string) => {
+        gateScan = (gateScan + text).slice(-1500);
         const filter = cvFilter ?? reportFilter;
         const visible = filter ? filter.push(text) : text;
         if (visible) send({ type: "text", text: visible });
@@ -472,6 +501,13 @@ export async function POST(req: Request) {
         while ((nl = stderrBuf.indexOf("\n")) !== -1) {
           const line = stderrBuf.slice(0, nl);
           stderrBuf = stderrBuf.slice(nl + 1);
+          // The provider runner reports its token use on stderr (provider-eval.mjs usageLine).
+          const usage = cliId === "provider" ? parseUsageLine(line) : null;
+          if (usage) {
+            lastTokens = usage.tokens;
+            if (usage.costUsd !== null) lastCostUsd = usage.costUsd;
+            continue;
+          }
           flagStderrLine(line);
         }
       });
@@ -503,10 +539,13 @@ export async function POST(req: Request) {
           }
           sendWarnings(result.warnings);
           const reportN = Number(result.num);
+          // The saved score travels with "done": the job card shows the tracker's
+          // number, not whatever the streamed VERDICT line said.
+          const score = Number.isFinite(result.score) ? { score: result.score } : {};
           if (Number.isFinite(reportN)) {
-            send({ type: "done", tokens: lastTokens, costUsd: lastCostUsd, reportN });
+            send({ type: "done", tokens: lastTokens, costUsd: lastCostUsd, reportN, ...score });
           } else {
-            send({ type: "done", tokens: lastTokens, costUsd: lastCostUsd });
+            send({ type: "done", tokens: lastTokens, costUsd: lastCostUsd, ...score });
           }
         } catch (e) {
           send({ type: "error", msg: `Evaluation persist crashed unexpectedly: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200) });
@@ -637,9 +676,10 @@ export async function POST(req: Request) {
             sawError,
             cleanExit,
             deadPosting: sawDeadPosting,
+            gate: parseGate(gateScan),
           });
           if (!outcome.ok) {
-            send({ type: "error", msg: outcome.message });
+            send({ type: "error", msg: outcome.message, ...(outcome.gate ? { gate: outcome.gate, overridable: Boolean(outcome.overridable) } : {}) });
           } else if (envelope?.ok !== true) {
             send({ type: "error", msg: "Internal error: the evaluate run passed its gate with no report to save — please report this." });
           } else {
