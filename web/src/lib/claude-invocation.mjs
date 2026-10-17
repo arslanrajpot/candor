@@ -150,12 +150,15 @@ export function grantsWriteCapability(scope) {
  * Assembled here, not in the route, so a guard can assert on the command line
  * that actually ships instead of on source text that can be rewritten around it.
  *
- * @param {{kind: string, prompt: string}} args
+ * @param {{kind: string, prompt: string, model?: string}} args
  * @returns {string[]}
  */
-export function claudeCliArgs({ kind, prompt }) {
+export function claudeCliArgs({ kind, prompt, model }) {
   const scope = toolScopeFor(kind);
   return [
+    // The evaluating model, from the profile's spend tier (lib/spend-tier.mjs).
+    // Absent: the CLI's own default, as before.
+    ...(typeof model === "string" && /^[a-z0-9.\-]+$/i.test(model) ? ["--model", model] : []),
     "-p", prompt,
     "--output-format", "stream-json",
     "--verbose",

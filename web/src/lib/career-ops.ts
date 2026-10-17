@@ -622,6 +622,16 @@ function resolveEvalModeFile(root: string, modesDir: string): string {
   return DEFAULT_EVAL_MODE;
 }
 
+/** The current account's parsed profile.yml, or null when it is missing or not a mapping. Never throws. */
+export function readProfileYaml(): Record<string, unknown> | null {
+  try {
+    const parsed = yaml.load(fs.readFileSync(getProfilePath(careerOpsRoot()), "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Read the language configuration. Never throws: a missing or malformed
  * profile.yml yields the English/global default, because a broken config
