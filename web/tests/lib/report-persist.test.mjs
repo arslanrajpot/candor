@@ -481,3 +481,23 @@ test("a dead-posting marker never blocks a report that was actually produced", (
   const out = evaluateRunOutcome({ envelope: { ok: true, markdown: "# x" }, noOutputMessage: null, sawError: false, cleanExit: true, deadPosting: true });
   assert.deepEqual(out, { ok: true });
 });
+
+// --- consistency warnings -------------------------------------------------------
+
+import { reportConsistencyWarnings } from "../../src/lib/report-persist.mjs";
+
+const SCORED_REPORT = (header, summary, fenceBody) => `# Evaluation: Acme — Engineer\n\n**Score:** ${header}/5\n\n## Machine Summary\n\n\`\`\`yaml\n${fenceBody ?? `company: Acme\nrole: Engineer\nscore: ${summary}`}\n\`\`\`\n`;
+
+test("a consistent report saves without warnings", () => {
+  assert.deepEqual(reportConsistencyWarnings(SCORED_REPORT("3.8", "3.8")), []);
+});
+
+test("a header score that disagrees with the Machine Summary is reported", () => {
+  const [w] = reportConsistencyWarnings(SCORED_REPORT("4.2", "3.6"));
+  assert.match(w, /header says 4\.2\/5 but its Machine Summary says 3\.6\/5/);
+});
+
+test("a Machine Summary that isn't valid YAML is reported, not silently hidden", () => {
+  const warnings = reportConsistencyWarnings(SCORED_REPORT("3.8", "3.8", "company: Acme\nrole: [unclosed\nscore: 3.8"));
+  assert.ok(warnings.some((w) => /isn't valid YAML/.test(w)));
+});

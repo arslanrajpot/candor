@@ -12,7 +12,9 @@
  * process and never touch the real allocator or tracker.
  */
 import path from "node:path";
+import * as yaml from "js-yaml";
 import { slugify } from "./pdf-paths.mjs";
+import { gateOutcome } from "./eval-gates.mjs";
 
 const ISO_DATE_RE = /^20\d{2}-\d{2}-\d{2}$/;
 const YAML_FENCE = /##\s*Machine Summary\s*\n+```(?:yaml|yml)?\s*\n([\s\S]*?)\n```/i;
@@ -24,11 +26,17 @@ const TITLE_RE = /^#\s+Evaluation:\s+(.+?)\s+(?:—|--|–|-)\s+(.+)$/m;
  * Pure, and here rather than in the route, because it is the decision point
  * for the backend evaluate pipeline: nothing is written unless this says yes.
  *
- * @param {{envelope: object|undefined, noOutputMessage: string|null, sawError: boolean, cleanExit: boolean, deadPosting?: boolean}} signals
- * @returns {{ok: true} | {ok: false, message: string}}
+ * @param {{envelope: object|undefined, noOutputMessage: string|null, sawError: boolean, cleanExit: boolean, deadPosting?: boolean, gate?: {gate: string, detail: string} | null}} signals
+ * @returns {{ok: true} | {ok: false, message: string, gate?: string, overridable?: boolean}}
  */
-export function evaluateRunOutcome({ envelope, noOutputMessage, sawError, cleanExit, deadPosting = false }) {
+export function evaluateRunOutcome({ envelope, noOutputMessage, sawError, cleanExit, deadPosting = false, gate = null }) {
   if (noOutputMessage) return { ok: false, message: noOutputMessage };
+  // The mode stopped on purpose at a gate (a blacklisted company, a dealbreaker,
+  // an agency posting…): say which, instead of "didn't produce a report".
+  if (gate && envelope?.ok !== true) {
+    const outcome = gateOutcome(gate);
+    return { ok: false, message: outcome.message, gate: gate.gate, overridable: outcome.overridable };
+  }
   // A closed posting is a correct outcome, not a failed run: say what happened
   // instead of the generic "didn't produce a report", which reads like a bug.
   if (deadPosting && envelope?.ok !== true) {
@@ -80,6 +88,37 @@ export function formatScore(raw) {
   const n = Number(m[1]);
   if (!Number.isFinite(n) || n < 0 || n > 5) return null;
   return `${n.toFixed(1)}/5`;
+}
+
+const HEADER_SCORE_RE = /^\*\*Score:\*\*\s*(\d+(?:\.\d+)?)\s*\/\s*5/m;
+
+/**
+ * Checks a report that is about to be saved, without blocking it. A report
+ * states its score in two places (the "**Score:** X/5" header and the Machine
+ * Summary the tracker reads); when they disagree, or the Machine Summary isn't
+ * valid YAML (the report page then shows no evidence panels), the user is told
+ * instead of the report passing silently.
+ * @param {string} markdown
+ * @returns {string[]} warnings, empty when the report is consistent
+ */
+export function reportConsistencyWarnings(markdown) {
+  const text = String(markdown ?? "");
+  const warnings = [];
+  const fence = text.match(YAML_FENCE)?.[1];
+  if (fence) {
+    try {
+      const parsed = yaml.load(fence);
+      if (!parsed || typeof parsed !== "object") throw new Error("not a mapping");
+    } catch {
+      warnings.push("The report's Machine Summary isn't valid YAML, so the report page can't show its evidence panels. The score and tracker row were still saved.");
+    }
+  }
+  const summary = Number(String(yamlScalar(fence ?? "", "score") ?? "").replace(/\/5$/, ""));
+  const header = Number(text.match(HEADER_SCORE_RE)?.[1]);
+  if (Number.isFinite(summary) && Number.isFinite(header) && Math.abs(summary - header) >= 0.1) {
+    warnings.push(`The report's header says ${header.toFixed(1)}/5 but its Machine Summary says ${summary.toFixed(1)}/5. The tracker uses ${summary.toFixed(1)}/5; re-run the evaluation if that looks wrong.`);
+  }
+  return warnings;
 }
 
 /**
@@ -194,7 +233,7 @@ function spawnScript({ spawnFn, execPath, root, env, script, args = [], input = 
  * honesty gate as every other evaluate failure.
  *
  * @param {{spawnFn: Function, execPath: string, root: string, env?: Record<string, string | undefined>, markdown: string, url: string, today: string, postedAt?: string}} args
- * @returns {Promise<{ok: true, num: string, reportFile: string, warnings: string[]} | {ok: false, error: string}>}
+ * @returns {Promise<{ok: true, num: string, reportFile: string, warnings: string[], score: number} | {ok: false, error: string}>}
  */
 export async function persistEvaluation({ spawnFn, execPath, root, env, markdown, url, today, postedAt }) {
   if (!ISO_DATE_RE.test(String(today ?? ""))) {
@@ -291,7 +330,8 @@ export async function persistEvaluation({ spawnFn, execPath, root, env, markdown
   }
   const held = await finish(null);
   if (held) return held;
-  const warnings = [];
+  const warnings = reportConsistencyWarnings(markdown);
   if (merged.stderr) warnings.push(merged.stderr);
-  return { ok: true, num, reportFile, warnings };
+  // score: the one the tracker now holds, so the job card shows the same number.
+  return { ok: true, num, reportFile, warnings, score: Number(meta.score.replace(/\/5$/, "")) };
 }

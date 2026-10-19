@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Check, X, Loader2, AlertTriangle } from "lucide-react";
-import type { Job } from "@/components/jobs/job-store";
+import { useJobs, type Job } from "@/components/jobs/job-store";
 import { workerIdentity, workerState } from "@/lib/worker-feedback.mjs";
 import { jobErrorHint } from "@/lib/job-error-hint.mjs";
 import { cn } from "@/lib/cn";
@@ -138,6 +138,9 @@ export function WorkerCard({
           {running ? `${last ?? "Working"} · ${fmtElapsed(elapsed)}` : bottom}
         </div>
       )}
+      {job.status === "error" && job.gate?.overridable && job.kind === "evaluate" && job.input && !job.override ? (
+        <EvaluateAnyway job={job} small={!inline} />
+      ) : null}
       {errorHint && (
         <div className={cn("mt-1 text-amber-700 dark:text-amber-400", inline ? "text-xs" : "text-[10px]")}>
           {errorHint.text}
@@ -154,6 +157,26 @@ export function WorkerCard({
         </div>
       )}
     </div>
+  );
+}
+
+// The user's own blacklist or dealbreaker stopped this evaluation; they can
+// overrule it for this posting (lib/eval-gates.mjs). Costs a run, like Evaluate.
+function EvaluateAnyway({ job, small }: { job: Job; small: boolean }) {
+  const { startJob } = useJobs();
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        startJob({ title: job.title, subtitle: job.subtitle, kind: "evaluate", input: job.input!, page: job.page, override: "evaluate-anyway" })
+      }
+      className={cn(
+        "mt-1.5 inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 font-medium text-foreground transition-colors hover:border-brand/40 hover:text-brand max-sm:min-h-[44px]",
+        small ? "text-[10px]" : "text-xs",
+      )}
+    >
+      Evaluate anyway
+    </button>
   );
 }
 

@@ -1,6 +1,6 @@
 /**
  * @typedef {{ type: "text", text: string } | { type: "tool", name: string } | { type: "status", label: string }} JobProgress
- * @typedef {{ status: "done", tokens?: number, costUsd?: number, reportN?: number } | { status: "error", message: string }} JobCompletion
+ * @typedef {{ status: "done", tokens?: number, costUsd?: number, reportN?: number, score?: number } | { status: "error", message: string, gate?: string, overridable?: boolean }} JobCompletion
  */
 
 /**
@@ -27,7 +27,12 @@ export async function readJobStream(stream, onProgress) {
       return { status: "error", message: "Invalid response from the local server. Check the pipeline before retrying." };
     }
     if (event?.type === "error") {
-      return { status: "error", message: typeof event.msg === "string" && event.msg ? event.msg : "Error" };
+      return {
+        status: "error",
+        message: typeof event.msg === "string" && event.msg ? event.msg : "Error",
+        // A deliberate stop at an evaluation gate (lib/eval-gates.mjs), not a failure.
+        ...(typeof event.gate === "string" ? { gate: event.gate, overridable: event.overridable === true } : {}),
+      };
     }
     if (event?.type === "done") {
       return {
@@ -35,6 +40,8 @@ export async function readJobStream(stream, onProgress) {
         ...(typeof event.tokens === "number" ? { tokens: event.tokens } : {}),
         ...(typeof event.costUsd === "number" ? { costUsd: event.costUsd } : {}),
         ...(typeof event.reportN === "number" ? { reportN: event.reportN } : {}),
+        // The score the tracker saved (evaluate runs).
+        ...(typeof event.score === "number" && Number.isFinite(event.score) ? { score: event.score } : {}),
       };
     }
     if (event?.type === "text" && typeof event.text === "string") onProgress(event);

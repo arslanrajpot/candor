@@ -24,11 +24,15 @@ export type Job = {
   result?: JobResult;
   cost?: { tokens: number; usd?: number }; // per-run token cost (Claude result event) — local only
   reportN?: number | null;
+  /** An evaluation that stopped on purpose at a gate (lib/eval-gates.mjs). */
+  gate?: { name: string; overridable: boolean };
+  /** Re-run of a gated evaluation the user chose to evaluate anyway. */
+  override?: "evaluate-anyway";
   startedAt: number;
   endedAt?: number;
 };
 
-type StartOpts = { title: string; subtitle?: string; kind: string; input: string; page?: string; batchId?: string; brief?: Record<string, string> };
+type StartOpts = { title: string; subtitle?: string; kind: string; input: string; page?: string; batchId?: string; brief?: Record<string, string>; override?: "evaluate-anyway" };
 
 type Ctx = {
   jobs: Job[];
@@ -58,6 +62,12 @@ function parseVerdict(text: string): JobResult {
     return { score, summary: "", tone: scoreTone(`${score}`) };
   }
   return { score: null, summary: "", tone: "muted" };
+}
+
+/** The saved score wins over the streamed VERDICT line: the card must match the tracker. */
+function withSavedScore(result: JobResult, saved: number | null): JobResult {
+  if (saved === null) return result;
+  return { ...result, score: saved, tone: scoreTone(`${saved}`) };
 }
 
 export function JobsProvider({ children }: { children: React.ReactNode }) {
@@ -132,6 +142,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
         input: opts.input,
         kind: opts.kind,
         batchId: opts.batchId,
+        ...(opts.override ? { override: opts.override } : {}),
         status: "running",
         steps: [{ kind: "status", label: "Starting…", ts: Date.now() }],
         text: "",
@@ -172,12 +183,13 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
         let doneTokens = 0; // per-run token cost, forwarded on the done event (#6)
         let doneCostUsd: number | null = null;
         let doneReportN: number | null = null;
+        let doneScore: number | null = null; // the score the tracker saved, when the server sends it
         let finished = false;
         const finish = (status: "done" | "error", lastLabel?: string) => {
           if (finished) return;
           finished = true;
           feedback.current?.push({ ...job, status });
-          const result = status === "done" ? parseVerdict(verdictLine || text) : undefined;
+          const result = status === "done" ? withSavedScore(parseVerdict(verdictLine || text), doneScore) : undefined;
           const cost = status === "done" && doneTokens > 0 ? { tokens: doneTokens, usd: doneCostUsd ?? undefined } : undefined;
           patch(id, (j) => ({
             ...j,
@@ -207,7 +219,7 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
           const res = await fetch("/api/run", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ kind: opts.kind, input: opts.input, cliId, brief: opts.brief }),
+            body: JSON.stringify({ kind: opts.kind, input: opts.input, cliId, brief: opts.brief, ...(opts.override ? { override: opts.override } : {}) }),
           });
           if (!res.ok || !res.body) {
             const e = await res.json().catch(() => ({}));
@@ -230,12 +242,17 @@ export function JobsProvider({ children }: { children: React.ReactNode }) {
             }
           });
           if (completion.status === "error") {
+            if (completion.gate) {
+              const gate = { name: completion.gate, overridable: completion.overridable === true };
+              patch(id, (j) => ({ ...j, gate }));
+            }
             finish("error", completion.message);
             return;
           }
           doneTokens = completion.tokens ?? 0;
           doneCostUsd = completion.costUsd ?? null;
           doneReportN = typeof completion.reportN === "number" ? completion.reportN : null;
+          doneScore = typeof completion.score === "number" ? completion.score : null;
           finish("done", "Done");
         } catch {
           finish("error", "Connection error");
