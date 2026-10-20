@@ -27,13 +27,49 @@ import { isMainModule } from "../../lib/is-main-module.mjs";
 
 export const OPEN_MARK = "<<report-md>>";
 export const CLOSE_MARK = "<</report-md>>";
-const FILE_CHAR_LIMIT = 40_000;
-const TOTAL_CHAR_LIMIT = 140_000;
+// The evaluation mode is ~80 KB. A 40 KB cut used to drop its second half —
+// Block G, the verdict, risk summary, score evidence and the report template —
+// so provider evaluations came back in a different, thinner shape than the
+// rest. The pack below keeps all of that and leaves out only what a plain API
+// model can't do.
+const FILE_CHAR_LIMIT = 90_000;
+const TOTAL_CHAR_LIMIT = 190_000;
+const SCHEMA_FILE = "batch/batch-prompt.md";
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** Files an evaluation agent would read, in the order the prompt names them. */
 export function contextFiles(evalMode) {
-  return ["modes/_shared.md", evalMode || "modes/oferta.md", "cv.md", "config/profile.yml", "modes/_profile.md", "modes/_custom.md", "article-digest.md"];
+  return ["modes/_shared.md", evalMode || "modes/oferta.md", SCHEMA_FILE, "cv.md", "config/profile.yml", "modes/_profile.md", "modes/_custom.md", "article-digest.md"];
+}
+
+/**
+ * The evaluation mode for a plain API model: the whole rubric and the report
+ * template it must fill, without the post-evaluation steps that write files or
+ * run scripts (tracker rows, keyword scripts, salary logs). The platform does
+ * those itself after the report comes back.
+ */
+export function apiEvalMode(text) {
+  const t = String(text);
+  const post = t.search(/^## Post-evaluation\b/m);
+  if (post === -1) return t;
+  const rubric = t.slice(0, post).trimEnd();
+  const save = t.slice(post).search(/^### 1\. Save report/m);
+  if (save === -1) return rubric;
+  const from = post + save;
+  const rest = t.slice(from);
+  // The template lists "## …" headings itself; the section ends at the next "### " step.
+  const end = rest.slice(4).search(/^### /m);
+  const template = end === -1 ? rest : rest.slice(0, end + 4);
+  return `${rubric}\n\n## Report template\n\n${template.trim()}\n`;
+}
+
+/** The Machine Summary schema section of the batch prompt (its full field list), or null. */
+export function machineSummarySchema(text) {
+  const t = String(text);
+  const start = t.search(/^#### Machine Summary\b/m);
+  if (start === -1) return null;
+  const after = t.slice(start + 4).search(/^#{2,4} /m);
+  return (after === -1 ? t.slice(start) : t.slice(start, start + 4 + after)).trim();
 }
 
 /** Read the context files that exist, within a size budget. */
@@ -44,6 +80,11 @@ export function readContext(root, evalMode) {
     const path = join(root, rel);
     if (!existsSync(path)) continue;
     let text = readFileSync(path, "utf8");
+    if (rel === (evalMode || "modes/oferta.md")) text = apiEvalMode(text);
+    if (rel === SCHEMA_FILE) {
+      text = machineSummarySchema(text);
+      if (!text) continue;
+    }
     if (text.length > FILE_CHAR_LIMIT) text = `${text.slice(0, FILE_CHAR_LIMIT)}\n[…truncated]`;
     if (total + text.length > TOTAL_CHAR_LIMIT) break;
     total += text.length;
@@ -66,7 +107,7 @@ export function formatReminder() {
   return `OUTPUT FORMAT (required, or the report cannot be saved):
 - Put the finished report between two marker lines: a line containing only ${OPEN_MARK} and, at the end, a line containing only ${CLOSE_MARK}.
 - The report's first line is: # Evaluation: {Company} — {Role}
-- It contains a "## Machine Summary" heading followed by a \`\`\`yaml block with at least: company, role, and score (a number from 0 to 5, e.g. 3.8).
+- It contains a "## Machine Summary" heading followed by a \`\`\`yaml block with the fields in the Machine Summary schema you were given (at least company, role and score, a number from 0 to 5, e.g. 3.8). The score in the report header and in the Machine Summary must be the same number.
 - Write the complete report, blocks A to G. Do not abbreviate.`;
 }
 
@@ -81,6 +122,27 @@ export function ensureEnvelope(text) {
   const start = t.search(/^#\s+Evaluation:/m);
   if (start === -1) return { text: t, added: false };
   return { text: `${t.slice(0, start)}\n${OPEN_MARK}\n${t.slice(start).trim()}\n${CLOSE_MARK}\n`, added: true };
+}
+
+/**
+ * The system message. The context files are the same on every evaluation, so
+ * for Anthropic models behind an OpenAI-compatible gateway (OpenRouter's
+ * "anthropic/…") it is marked for prompt caching: repeat evaluations then pay a
+ * fraction of the input price. Other models get a plain string (most cache
+ * automatically or ignore the marker).
+ */
+export function systemContent(text, model) {
+  if (!/^anthropic\//i.test(String(model))) return text;
+  return [{ type: "text", text, cache_control: { type: "ephemeral" } }];
+}
+
+/** The usage line the dashboard reads from stderr: "[usage] {json}". */
+export const USAGE_PREFIX = "[usage] ";
+export function usageLine(usage) {
+  const input = Number(usage.prompt_tokens) || 0;
+  const output = Number(usage.completion_tokens) || 0;
+  const cost = Number(usage.cost);
+  return `${USAGE_PREFIX}${JSON.stringify({ input_tokens: input, output_tokens: output, ...(Number.isFinite(cost) ? { cost_usd: cost } : {}) })}`;
 }
 
 /** True for addresses a posting fetch must never reach (this server, its network, cloud metadata). */
@@ -178,9 +240,11 @@ async function main() {
       body: JSON.stringify({
         model,
         stream: true,
+        // The final chunk then carries token counts, reported below as a usage line.
+        stream_options: { include_usage: true },
         temperature: 0.3,
         messages: [
-          { role: "system", content: buildSystemPrompt(files) },
+          { role: "system", content: systemContent(buildSystemPrompt(files), model) },
           { role: "user", content: userMessage },
         ],
       }),
@@ -207,6 +271,7 @@ async function main() {
   const decoder = new TextDecoder();
   let buffer = "";
   let full = "";
+  let usage = null;
   for await (const chunk of res.body) {
     buffer += decoder.decode(chunk, { stream: true });
     let nl;
@@ -222,6 +287,7 @@ async function main() {
       } catch {
         continue;
       }
+      if (evt.usage && typeof evt.usage === "object") usage = evt.usage;
       if (evt.error) {
         console.error(`error: ${typeof evt.error === "string" ? evt.error : evt.error.message || "the provider reported an error"}`);
         process.exit(1);
@@ -239,6 +305,7 @@ async function main() {
     console.error("error: the model returned an empty answer. Try again or pick another model.");
     process.exit(1);
   }
+  if (usage) console.error(usageLine(usage));
   const wrapped = ensureEnvelope(full);
   if (wrapped.added) {
     // The model wrote the report but not the markers: re-emit it inside them so it can be saved.
