@@ -51,7 +51,7 @@ mkdir -p "$(dirname "$LOG_FILE")"
   fi
 
   CHANGED=0
-  for p in cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data; do
+  for p in cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data output; do
     if [ -e "$CACHE_DIR/$p" ]; then
       if ! diff -rq "$CACHE_DIR/$p" "$REPO/$p" >/dev/null 2>&1; then
         CHANGED=1

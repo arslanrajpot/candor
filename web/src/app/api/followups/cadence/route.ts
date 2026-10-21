@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import * as yaml from "js-yaml";
-import { careerOpsRoot, rootScript, scriptEnv } from "@/lib/career-ops";
+import { backupDir, careerOpsRoot, rootScript, scriptEnv } from "@/lib/career-ops";
 import { atomicWriteWithBackup } from "@/lib/core/safe-write";
 import { getProfilePath } from "@/lib/core/profile-path.mjs";
 import { isMapping } from "@/lib/portals-config.mjs";
@@ -157,7 +157,7 @@ export async function POST(req: Request) {
     merged.follow_ups = { ...(isObj(base.follow_ups) ? base.follow_ups : {}), enabled };
   }
   try {
-    atomicWriteWithBackup(file, yaml.dump(merged, { lineWidth: 100, noRefs: true }));
+    atomicWriteWithBackup(file, yaml.dump(merged, { lineWidth: 100, noRefs: true }), { backupDir: backupDir() });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "write failed" }, { status: 500 });
   }

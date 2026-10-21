@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { Application, InboxJob } from "@/lib/career-ops";
 
 // A thin client mirror of the pipeline so BOTH the pages and the assistant
@@ -43,8 +43,16 @@ export function PipelineProvider({ children }: { children: React.ReactNode }) {
     refetch();
   }, [refetch]);
 
+  // Coming back to the tab refreshes the snapshot, but not more than once every
+  // 30 seconds: switching windows shouldn't re-read the pipeline each time.
+  const lastFocusFetch = useRef(0);
   useEffect(() => {
-    const onFocus = () => refetch();
+    const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusFetch.current < 30_000) return;
+      lastFocusFetch.current = now;
+      refetch();
+    };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refetch]);

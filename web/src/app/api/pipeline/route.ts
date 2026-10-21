@@ -9,7 +9,9 @@ export const dynamic = "force-dynamic"; // always read fresh local files
 export async function GET() {
   const s = pipelineSummary();
   return Response.json({
-    inbox: s.inbox,
+    // Pending postings only: every consumer skips processed ones, and a long-
+    // running pipeline holds thousands of them, re-sent on every page load.
+    inbox: s.inbox.filter((j) => !j.done),
     applications: s.applications,
     root: s.root,
     rootExists: s.rootExists,

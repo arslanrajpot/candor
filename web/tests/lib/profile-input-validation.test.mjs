@@ -81,9 +81,9 @@ for (const bound of ["compMin", "compMax"]) {
       candidate: { full_name: "Updated Fixture", email: "fixture@example.invalid" },
       compensation: { currency: "USD", target_range: "80-90" },
     });
-    const backups = readdirSync(config).filter((f) => f.startsWith("profile.yml.bak-"));
+    const backups = readdirSync(path.join(config, "../data/backups")).filter((f) => f.startsWith("profile.yml.bak-"));
     assert.equal(backups.length, 1);
-    assert.equal(readFileSync(path.join(config, backups[0]), "utf8"), source);
+    assert.equal(readFileSync(path.join(config, "../data/backups", backups[0]), "utf8"), source);
   });
 }
 
@@ -97,7 +97,7 @@ test("valid partial updates retain unrelated settings and exact-byte backup", as
     target_roles: { primary: ["Backend Engineer"] },
     compensation: { currency: "USD", target_range: "100-200" },
   });
-  const backups = readdirSync(config).filter((f) => f.startsWith("profile.yml.bak-"));
+  const backups = readdirSync(path.join(config, "../data/backups")).filter((f) => f.startsWith("profile.yml.bak-"));
   assert.equal(backups.length, 1);
-  assert.equal(readFileSync(path.join(config, backups[0]), "utf8"), source);
+  assert.equal(readFileSync(path.join(config, "../data/backups", backups[0]), "utf8"), source);
 });

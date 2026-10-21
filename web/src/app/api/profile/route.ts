@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { profilePatchError } from "@/lib/profile-patch.mjs";
 import path from "node:path";
 import * as yaml from "js-yaml";
-import { careerOpsRoot } from "@/lib/career-ops";
+import { backupDir, careerOpsRoot } from "@/lib/career-ops";
 import { atomicWriteWithBackup } from "@/lib/core/safe-write";
 import { getProfilePath } from "@/lib/core/profile-path.mjs";
 import { isMapping } from "@/lib/portals-config.mjs";
@@ -103,7 +103,7 @@ export async function POST(req: Request) {
   try {
     // Back up the prior profile before the first normalized write (yaml.dump
     // reformats — comments are not preserved; the .bak is the safety net).
-    atomicWriteWithBackup(file, yaml.dump(merged, { lineWidth: 100, noRefs: true }));
+    atomicWriteWithBackup(file, yaml.dump(merged, { lineWidth: 100, noRefs: true }), { backupDir: backupDir() });
   } catch (e) {
     // Sliced like every other route that can surface a raw fs error (e.g.
     // apply/session, apply/fill) — an ENOENT/EACCES message typically embeds

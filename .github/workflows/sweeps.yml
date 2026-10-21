@@ -169,7 +169,7 @@ jobs:
       - name: Copy data changes back into the candor-data checkout
         if: always()
         run: |
-          for p in cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data; do
+          for p in cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data output; do
             if [ -e "candor/$p" ]; then
               mkdir -p "candor-data/$(dirname "$p")"
               rsync -a --delete "candor/$p" "candor-data/$(dirname "$p")/"

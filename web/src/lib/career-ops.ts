@@ -60,6 +60,11 @@ export function scriptEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv
   return { ...process.env, ...extra, CAREER_OPS_ROOT: root, CAREER_OPS_DATA_DIR: root };
 }
 
+/** Where edits to the account's CV, profile and scan targets keep their backups (synced with the data). */
+export function backupDir(): string {
+  return path.join(careerOpsRoot(), "data", "backups");
+}
+
 /**
  * The owner's data root, regardless of who is signed in. Only for code that
  * must address the owner specifically (the accounts database, admin pages);
@@ -149,8 +154,28 @@ export function readInbox(): InboxJob[] {
  * Tolerant by construction: no file → empty map (freshness facet just hides);
  * a malformed row is skipped, never thrown (missing ≠ corrupt).
  */
+// scan-history.tsv grows with every scan (tens of MB), and the app shell asks
+// for these dates on every page load and window focus. Parse it once per
+// version of the file (path, size, mtime), per data root.
+const scanDatesCache = new Map<string, { size: number; mtimeMs: number; dates: Map<string, string> }>();
+
 export function readScanDates(): Map<string, string> {
-  const tsv = read("data/scan-history.tsv");
+  const file = path.join(careerOpsRoot(), "data/scan-history.tsv");
+  let stat: fs.Stats | null = null;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    scanDatesCache.delete(file);
+    return new Map();
+  }
+  const hit = scanDatesCache.get(file);
+  if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs) return hit.dates;
+  const dates = parseScanDates(read("data/scan-history.tsv"));
+  scanDatesCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, dates });
+  return dates;
+}
+
+function parseScanDates(tsv: string | null): Map<string, string> {
   const dates = new Map<string, string>();
   if (!tsv) return dates;
   const lines = splitLines(tsv);

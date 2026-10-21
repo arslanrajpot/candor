@@ -1,6 +1,6 @@
 import path from "node:path";
 import * as yaml from "js-yaml";
-import { careerOpsRoot, portalsConfigPath } from "@/lib/career-ops";
+import { backupDir, careerOpsRoot, portalsConfigPath } from "@/lib/career-ops";
 import { atomicWriteWithBackup } from "@/lib/core/safe-write";
 import { loadPortalsDocument, mergePortalFilters, patchPortalFiltersText, PortalsConfigError } from "@/lib/portals-config.mjs";
 import { readJsonObject } from "@/lib/json-body";
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     ?? yaml.dump(mergePortalFilters(doc, roles, locations), { lineWidth: 100, noRefs: true });
 
   try {
-    atomicWriteWithBackup(file, text);
+    atomicWriteWithBackup(file, text, { backupDir: backupDir() });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "write failed" }, { status: 500 });
   }

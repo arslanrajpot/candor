@@ -56,8 +56,16 @@ export function atomicWrite(file: string, content: string): void {
   }
 }
 
-/** Snapshot the file (if it has content) to a timestamped .bak before a write. */
-export function backup(file: string): string | null {
+/** How many backups of one file are kept; older ones are removed after each new one. */
+export const BACKUPS_KEPT = 10;
+
+/**
+ * Snapshot the file (if it has content) to a timestamped .bak before a write.
+ * `backupDir` puts the copies in one folder (the data root's data/backups, which
+ * the hosted sync keeps) instead of beside the file, and only the newest
+ * BACKUPS_KEPT per file are kept, so edits don't pile up copies forever.
+ */
+export function backup(file: string, { backupDir }: { backupDir?: string } = {}): string | null {
   let cur: Buffer;
   try {
     cur = fs.readFileSync(file);
@@ -67,16 +75,34 @@ export function backup(file: string): string | null {
   }
   if (!cur.toString("utf8").trim()) return null;
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const bak = `${file}.bak-${ts}`;
+  const dir = backupDir ?? path.dirname(file);
+  const prefix = `${path.basename(file)}.bak-`;
+  const bak = path.join(dir, `${prefix}${ts}`);
   // Once there is prior content, a failed backup must stop the replacement.
   // Even ENOENT here means backup creation failed, not that no source existed.
+  if (backupDir) fs.mkdirSync(backupDir, { recursive: true });
   fs.writeFileSync(bak, cur);
+  pruneBackups(dir, prefix);
   return bak;
 }
 
+/** Remove all but the newest BACKUPS_KEPT backups with this prefix. Best effort. */
+function pruneBackups(dir: string, prefix: string): void {
+  try {
+    const old = fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith(prefix))
+      .sort() // ISO timestamps sort chronologically
+      .slice(0, -BACKUPS_KEPT);
+    for (const name of old) fs.rmSync(path.join(dir, name), { force: true });
+  } catch {
+    // A failed cleanup never blocks the save; the next save tries again.
+  }
+}
+
 /** Atomic write that first backs up any existing content. Returns the backup path. */
-export function atomicWriteWithBackup(file: string, content: string): string | null {
-  const bak = backup(file);
+export function atomicWriteWithBackup(file: string, content: string, opts: { backupDir?: string } = {}): string | null {
+  const bak = backup(file, opts);
   atomicWrite(file, content);
   return bak;
 }

@@ -94,9 +94,9 @@ for (const route of routes) {
       if (route.name === "profile") expected.candidate.full_name = route.patch.name;
       else expected.followup_cadence.applied_first_days = route.patch.applied_first_days;
       assert.deepEqual(yaml.load(readFileSync(file, "utf8")), expected);
-      const backups = readdirSync(config).filter((name) => name.startsWith("profile.yml.bak-"));
+      const backups = readdirSync(path.join(config, "../data/backups")).filter((name) => name.startsWith("profile.yml.bak-"));
       assert.equal(backups.length, 1);
-      assert.equal(readFileSync(path.join(config, backups[0]), "utf8"), source);
+      assert.equal(readFileSync(path.join(config, "../data/backups", backups[0]), "utf8"), source);
     });
   });
 
