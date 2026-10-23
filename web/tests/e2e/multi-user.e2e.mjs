@@ -203,3 +203,41 @@ test("registering someone else's address first doesn't capture the account", asy
   assert.equal((await owner.json("/api/account/verify", { method: "POST", body: { token, password: "carol-password-1" } })).status, 200);
   assert.equal((await mallory.json("/api/account/login", { method: "POST", body: { email: "carol@e2e.test", password: "mallory-password" } })).status, 401);
 });
+
+test("a user can change their password, export their data and delete the account", async () => {
+  const dana = client("10.0.0.7");
+  await signUpAndConfirm(dana, { name: "Dana", email: "dana@e2e.test", password: "dana-password-1" });
+  await dana.json("/api/cv", { method: "POST", body: { content: "# CV -- Dana Example\n" } });
+
+  // Change password: the old one stops working, this session stays signed in.
+  assert.equal((await dana.json("/api/account/password", { method: "POST", body: { current: "wrong-password-0", password: "dana-password-2" } })).status, 403);
+  assert.equal((await dana.json("/api/account/password", { method: "POST", body: { current: "dana-password-1", password: "dana-password-2" } })).status, 200);
+  assert.equal((await dana.json("/api/account/me")).body.user.email, "dana@e2e.test");
+  const other = client("10.0.0.8");
+  assert.equal((await other.json("/api/account/login", { method: "POST", body: { email: "dana@e2e.test", password: "dana-password-1" } })).status, 401);
+
+  // Export: the account and the CV, no secrets.
+  const exp = await dana.request("/api/account/export");
+  assert.equal(exp.status, 200);
+  assert.match(exp.headers.get("content-disposition"), /attachment; filename="candor-export-/);
+  const data = await exp.json();
+  assert.equal(data.account.email, "dana@e2e.test");
+  assert.ok(data.files.some((f) => f.path === "cv.md" && /Dana Example/.test(f.content)));
+  assert.doesNotMatch(JSON.stringify(data), /password_hash|scrypt/);
+
+  // Delete: needs the password; afterwards the account and its sign-in are gone.
+  assert.equal((await dana.json("/api/account/delete", { method: "POST", body: { password: "dana-password-1" } })).status, 403);
+  assert.equal((await dana.json("/api/account/delete", { method: "POST", body: { password: "dana-password-2" } })).status, 200);
+  assert.equal((await dana.request("/pipeline")).status, 307, "the session ended");
+  assert.equal((await other.json("/api/account/login", { method: "POST", body: { email: "dana@e2e.test", password: "dana-password-2" } })).status, 401);
+});
+
+test("signing out everywhere ends sessions on other devices", async () => {
+  const eve = client("10.0.0.9");
+  await signUpAndConfirm(eve, { name: "Eve", email: "eve@e2e.test", password: "eve-password-12" });
+  const laptop = client("10.0.0.10");
+  assert.equal((await laptop.json("/api/account/login", { method: "POST", body: { email: "eve@e2e.test", password: "eve-password-12" } })).status, 200);
+  assert.equal((await laptop.json("/api/account/me")).body.user?.email, "eve@e2e.test");
+  assert.equal((await eve.json("/api/account/sessions", { method: "DELETE" })).status, 200);
+  assert.equal((await laptop.json("/api/account/me")).body.user, null, "the other device is signed out");
+});
