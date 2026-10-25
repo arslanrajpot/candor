@@ -3,16 +3,20 @@
 // forgiving everyone is acceptable for a personal instance (a multi-instance
 // deployment would move this to shared storage).
 //
-// Two ceilings over a sliding window:
-//   - per client key (first X-Forwarded-For hop): stops one source hammering
-//   - global: caps total guesses per window even when sources are spread out.
-//     The cost is that a determined attacker can lock the owner out for one
-//     window; the owner's existing 30-day session cookie is unaffected.
-// A successful sign-in clears that client's failures.
+// Ceilings over a sliding window, each checked against its own key:
+//   - per client address (lib/client-ip.mjs: what the proxy saw, not what the
+//     client claims): stops one source hammering;
+//   - per account (the sign-in route also checks "acct:<email>"): stops guesses
+//     at one account spread over many addresses;
+//   - global: a high safety ceiling only. It used to be 60 failures, which let
+//     anyone lock every user out for 15 minutes by failing on purpose.
+// A successful sign-in clears that key's failures.
+
+import { trustedClientIp } from "./client-ip.mjs";
 
 export const WINDOW_MS = 15 * 60 * 1000;
 export const PER_CLIENT_MAX = 8;
-export const GLOBAL_MAX = 60;
+export const GLOBAL_MAX = 1000;
 
 /**
  * @param {{ now?: () => number, windowMs?: number, perClientMax?: number, globalMax?: number }} [opts]
@@ -54,7 +58,5 @@ export function createLoginThrottle({ now = Date.now, windowMs = WINDOW_MS, perC
 
 /** The caller's address as the proxy in front of us reports it, else a shared bucket. */
 export function clientKey(headers) {
-  const xff = headers.get("x-forwarded-for");
-  const first = xff ? xff.split(",")[0].trim() : "";
-  return first || headers.get("x-real-ip")?.trim() || "unknown";
+  return trustedClientIp(headers);
 }

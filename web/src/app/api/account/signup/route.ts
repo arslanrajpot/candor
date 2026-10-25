@@ -6,7 +6,7 @@ import { passwordProblem } from "@/lib/accounts/passwords.mjs";
 import { createUser, getUserByEmail, isValidEmail, issueEmailToken, normalizeEmail } from "@/lib/accounts/users.mjs";
 import { sendVerificationEmail } from "@/lib/accounts/mailer.mjs";
 import { accountsDb, linkBase } from "@/lib/accounts/server";
-import { HOUR, bad, limited, multiUserOff, notEnabled } from "@/lib/accounts/http";
+import { HOUR, bad, limited, mayEmail, multiUserOff, notEnabled } from "@/lib/accounts/http";
 
 export const runtime = "nodejs";
 
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     // needs the inbox AND a password chosen at sign-up (users.mjs confirmEmail),
     // so whoever registered the address first can't take the account over.
     // An active account: say nothing.
-    if (existing.status === "unverified") {
+    if (existing.status === "unverified" && mayEmail(email, "verify")) {
       const token = issueEmailToken(db, existing.id, "verify", Date.now(), { pendingPassword: body.password as string });
       await sendVerificationEmail(email, `${linkBase(req)}/verify-email?token=${token}`).catch(() => {});
     }

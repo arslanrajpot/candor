@@ -21,6 +21,8 @@ function sweep(now) {
  * @param {number} windowMs - window length
  * @returns {{ allowed: boolean, retryAfterMs: number }}
  */
+import { trustedClientIp } from "../client-ip.mjs";
+
 export function checkRateLimit(key, limit, windowMs) {
   const now = Date.now();
   sweep(now);
@@ -36,9 +38,7 @@ export function checkRateLimit(key, limit, windowMs) {
   return { allowed: true, retryAfterMs: 0 };
 }
 
-/** Best-effort client IP from standard proxy headers, falling back to a shared bucket. */
+/** The client's address as the proxy reports it (lib/client-ip.mjs), else a shared bucket. */
 export function clientIp(req) {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim();
-  return req.headers.get("x-real-ip") || "unknown";
+  return trustedClientIp(req.headers);
 }

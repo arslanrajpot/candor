@@ -4,7 +4,7 @@ import { readJsonObject } from "@/lib/json-body";
 import { getUserByEmail, issueEmailToken, normalizeEmail } from "@/lib/accounts/users.mjs";
 import { sendVerificationEmail } from "@/lib/accounts/mailer.mjs";
 import { accountsDb, linkBase } from "@/lib/accounts/server";
-import { HOUR, limited, multiUserOff, notEnabled } from "@/lib/accounts/http";
+import { HOUR, limited, mayEmail, multiUserOff, notEnabled } from "@/lib/accounts/http";
 
 export const runtime = "nodejs";
 
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   const body = await readJsonObject<{ email?: unknown }>(req);
   const db = accountsDb();
   const user = getUserByEmail(db, normalizeEmail(body?.email));
-  if (user && user.status === "unverified") {
+  if (user && user.status === "unverified" && mayEmail(user.email, "verify")) {
     const token = issueEmailToken(db, user.id, "verify");
     await sendVerificationEmail(user.email, `${linkBase(req)}/verify-email?token=${token}`).catch((err) =>
       console.error("[accounts] resend failed:", (err as Error).message),

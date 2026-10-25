@@ -27,3 +27,13 @@ export function limited(req: NextRequest, action: string, limit: number, windowM
 }
 
 export const HOUR = 60 * 60 * 1000;
+
+/**
+ * Whether another account email (confirmation, reset) may go to this address
+ * now: at most 3 an hour per address and kind, whatever the sender's IP, so the
+ * forms can't flood someone's inbox or use up the daily email quota. Callers
+ * answer the same either way, so this reveals nothing about the account.
+ */
+export function mayEmail(address: string, kind: string): boolean {
+  return checkRateLimit(`mail:${kind}:${String(address).toLowerCase()}`, 3, HOUR).allowed;
+}

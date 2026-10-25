@@ -76,9 +76,11 @@ test("global ceiling stops a spread-out guesser", () => {
   assert.equal(th.check("fresh-ip").allowed, false);
 });
 
-test("clientKey prefers the first forwarded hop", () => {
+test("clientKey trusts the proxy's address, not a hop the client wrote", () => {
   const h = (o) => new Headers(o);
-  assert.equal(clientKey(h({ "x-forwarded-for": "9.9.9.9, 10.0.0.1" })), "9.9.9.9");
+  assert.equal(clientKey(h({ "cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "1.1.1.1, 203.0.113.7" })), "203.0.113.7");
+  assert.equal(clientKey(h({ "x-forwarded-for": "9.9.9.9, 10.0.0.1" })), "10.0.0.1", "the last hop was added by our proxy");
+  assert.equal(clientKey(h({ "cf-connecting-ip": "not an ip", "x-forwarded-for": "10.0.0.2" })), "10.0.0.2");
   assert.equal(clientKey(h({ "x-real-ip": "8.8.8.8" })), "8.8.8.8");
   assert.equal(clientKey(h({})), "unknown");
 });

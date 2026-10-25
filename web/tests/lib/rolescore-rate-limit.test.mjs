@@ -29,13 +29,9 @@ test("checkRateLimit resets after the window elapses", async () => {
   assert.equal(checkRateLimit(key, 1, 20).allowed, true);
 });
 
-test("clientIp prefers x-forwarded-for, falls back to x-real-ip, then unknown", () => {
-  const withFwd = new Request("http://x", { headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" } });
-  assert.equal(clientIp(withFwd), "1.2.3.4");
-
-  const withReal = new Request("http://x", { headers: { "x-real-ip": "9.9.9.9" } });
-  assert.equal(clientIp(withReal), "9.9.9.9");
-
-  const withNeither = new Request("http://x");
-  assert.equal(clientIp(withNeither), "unknown");
+test("clientIp uses the proxy's address: Cloudflare's header, else the last forwarded hop", () => {
+  assert.equal(clientIp(new Request("http://x", { headers: { "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "1.2.3.4" } })), "203.0.113.9");
+  assert.equal(clientIp(new Request("http://x", { headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" } })), "5.6.7.8");
+  assert.equal(clientIp(new Request("http://x", { headers: { "x-real-ip": "9.9.9.9" } })), "9.9.9.9");
+  assert.equal(clientIp(new Request("http://x")), "unknown");
 });
