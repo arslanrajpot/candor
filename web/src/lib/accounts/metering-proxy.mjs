@@ -84,7 +84,7 @@ async function handle(req, res, companyKey, fetchImpl) {
   if (!ALLOWED.some((re) => re.test(path))) return anthropicError(res, 403, "permission_error", "Not available on this plan.");
 
   const metered = req.method === "POST" && /^\/v1\/messages(\?|$)/.test(path);
-  if (metered && run.spentUsd >= run.capUsd) {
+  if (metered && Number.isFinite(run.capUsd) && run.spentUsd >= run.capUsd) {
     return anthropicError(
       res,
       403,
@@ -106,7 +106,11 @@ async function handle(req, res, companyKey, fetchImpl) {
     if (["host", "x-api-key", "authorization", "content-length", "connection", "accept-encoding"].includes(lower)) continue;
     if (typeof value === "string") headers[lower] = value;
   }
-  headers["x-api-key"] = companyKey;
+  // The run's own upstream key (a user's own API key) or the company key. Either
+  // way the agent only ever held its one-run token, never the real key.
+  const upstreamKey = run.upstreamKey || companyKey;
+  if (!upstreamKey) return anthropicError(res, 401, "authentication_error", "No API key is available for this run.");
+  headers["x-api-key"] = upstreamKey;
 
   let upstream;
   try {
@@ -161,8 +165,9 @@ async function handle(req, res, companyKey, fetchImpl) {
 }
 
 /** Start the proxy once per process. Resolves to its port. */
-export function ensureMeteringProxy({ companyKey, fetchImpl = fetch } = {}) {
-  if (!companyKey) return Promise.reject(new Error("no company API key configured"));
+export function ensureMeteringProxy({ companyKey = "", fetchImpl = fetch } = {}) {
+  // Runs can carry their own upstream key (registerRun upstreamKey), so the
+  // proxy also serves accounts that use their own key when no company key exists.
   if (serverPromise) return serverPromise;
   serverPromise = new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -181,11 +186,14 @@ export function ensureMeteringProxy({ companyKey, fetchImpl = fetch } = {}) {
 
 /**
  * Register a run. `spentUsd` is what the user has already used this month.
+ * `upstreamKey`: the key this run's calls go out with (a user's own key, no
+ * cap); without it the proxy's company key is used and `capUsd` applies.
  * @returns {string} the token the agent uses as its API key
  */
-export function registerRun({ userId, capUsd, spentUsd, onUsage }) {
+export function registerRun({ userId, capUsd, spentUsd, onUsage, upstreamKey = "" }) {
   const token = `cvrun-${randomBytes(24).toString("base64url")}`;
-  runs.set(token, { userId, capUsd: Number(capUsd) || 0, spentUsd: Number(spentUsd) || 0, onUsage });
+  const cap = capUsd === Infinity ? Infinity : Number(capUsd) || 0;
+  runs.set(token, { userId, capUsd: cap, spentUsd: Number(spentUsd) || 0, onUsage, upstreamKey: String(upstreamKey || "") });
   return token;
 }
 

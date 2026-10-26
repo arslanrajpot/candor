@@ -102,6 +102,17 @@ test("the metering proxy swaps in the company key, meters usage and stops at the
   endRun(token);
   assert.equal((await call()).status, 401, "token ends with the run");
   assert.equal(seen.length, 1, "refused calls never reach Anthropic");
+
+  // A user's own key: the agent holds only a run token; the proxy sends the real key, with no cap.
+  const own = registerRun({ userId: "u2", capUsd: Infinity, spentUsd: 0, upstreamKey: "sk-ant-api-users-own" });
+  for (let i = 0; i < 2; i++) {
+    const r = await call("/v1/messages", own);
+    assert.equal(r.status, 200, "an own-key run has no allowance cap");
+    await r.text();
+  }
+  assert.equal(seen[1].key, "sk-ant-api-users-own");
+  assert.equal(seen[2].key, "sk-ant-api-users-own");
+  endRun(own);
 });
 
 test("account emails can go through Brevo or Resend's HTTP API (Render's free plan blocks SMTP)", async () => {
@@ -162,4 +173,34 @@ test("a started run keeps its slot until it ends; a spawn that threw doesn't lea
   threw.spawned = true;
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(activeRunCount(), before, "the grace timer frees a slot with no process");
+});
+
+test("scripts run for a user get the server's settings but none of its secrets", async () => {
+  const { withoutSecrets } = await import("../../src/lib/accounts/secret-env.mjs");
+  const env = withoutSecrets({
+    PATH: "/bin",
+    PLAYWRIGHT_BROWSERS_PATH: "/ms-playwright",
+    NODE_ENV: "production",
+    CAREER_OPS_WEB_ALLOWED_HOSTS: "x.onrender.com",
+    CANDOR_SESSION_SECRET: "s",
+    CANDOR_ENCRYPTION_KEY: "k",
+    CANDOR_DATA_PAT: "p",
+    CLAUDE_CODE_OAUTH_TOKEN: "t",
+    CANDOR_BREVO_API_KEY: "b",
+  });
+  assert.deepEqual(Object.keys(env).sort(), ["CAREER_OPS_WEB_ALLOWED_HOSTS", "NODE_ENV", "PATH", "PLAYWRIGHT_BROWSERS_PATH"]);
+  const { isSecretName } = await import("../../src/lib/accounts/secret-env.mjs");
+  for (const name of ["CAREER_OPS_DASHBOARD_PASSWORD_HASH", "CAREER_OPS_DASHBOARD_SESSION_SECRET", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "CANDOR_SMTP_PASS", "ROLESCORE_SMTP_PASS"]) {
+    assert.equal(isSecretName(name), true, name);
+  }
+});
+
+test("only an administrator's own confirmation or reset link is written to the log in full", async () => {
+  const { loggableLink } = await import("../../src/lib/accounts/mailer.mjs");
+  const env = { CANDOR_ADMIN_EMAIL: "owner@example.com" };
+  const link = "https://x.test/reset-password?token=abcdefghijklmnopqrstuvwxyz";
+  assert.equal(loggableLink("Owner@Example.com", link, env), link, "the owner can always get back in from the log");
+  const user = loggableLink("user@example.com", link, env);
+  assert.match(user, /token=abcdef…\(redacted\)/);
+  assert.doesNotMatch(user, /ghijklmnop/);
 });

@@ -2144,6 +2144,52 @@ export async function renderHtmlToPdf(html, outputPath, opts = {}) {
  * }} [opts]
  * @returns {Promise<{outputPath: string, pageCount: number, size: number}>}
  */
+/**
+ * Elements that embed another document. A CV needs none of them, and in HTML
+ * built partly from a job posting they are how an injected
+ * <iframe src="file:///proc/self/environ"> would pull a server file into the
+ * PDF. Removed before rendering.
+ */
+export function stripEmbeddedDocuments(html) {
+  return String(html)
+    .replace(/<(iframe|object|portal|frameset)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(iframe|object|embed|frame|portal|frameset)\b[^>]*\/?>/gi, '');
+}
+
+/**
+ * Whether the renderer may load this subresource. data: URIs always; file:
+ * URLs only inside the given folders (the render's own folder, the account's
+ * data folder, the app's fonts and templates), checked on the real path so a
+ * symlink can't point outside. Everything else (the network, other folders,
+ * /proc) is refused.
+ */
+export function isAllowedRenderUrl(url, allowedRoots) {
+  if (url.startsWith('data:')) return true;
+  if (!url.startsWith('file:')) return false;
+  let target;
+  try {
+    target = fileURLToPath(url);
+  } catch {
+    return false;
+  }
+  let real;
+  try {
+    real = realpathSync(target);
+  } catch {
+    real = resolve(target);
+  }
+  return allowedRoots.some((root) => {
+    let base;
+    try {
+      base = realpathSync(root);
+    } catch {
+      base = resolve(root);
+    }
+    const rel = relative(base, real);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  });
+}
+
 async function renderInPage(browser, html, outputPath, opts = {}) {
   const outputRoot = opts.workspaceRoot || workspaceRoot;
   const format = resolvePageFormat(opts.format, { profilePath: workspaceProfilePath(opts.workspaceRoot), country: opts.country });
@@ -2189,6 +2235,7 @@ async function renderInPage(browser, html, outputPath, opts = {}) {
 
   html = injectPrintPageCss(html, format, opts.country);
   html = await inlineLocalFonts(html);
+  html = stripEmbeddedDocuments(html);
 
   // Write HTML to a temp file in baseDir so page.goto() gives a file://
   // origin that can load local images, fonts, and other resources.
@@ -2216,11 +2263,9 @@ async function renderInPage(browser, html, outputPath, opts = {}) {
       : null;
     page = context ? await context.newPage() : await browser.newPage();
     if (page.route) {
+      const allowedRoots = [baseDir, outputRoot, resolve(__dirname, 'fonts'), resolve(__dirname, 'templates')];
       await page.route('**/*', (route) => {
-        const url = route.request().url();
-        return url.startsWith('file:') || url.startsWith('data:')
-          ? route.continue()
-          : route.abort();
+        return isAllowedRenderUrl(route.request().url(), allowedRoots) ? route.continue() : route.abort();
       });
     }
 

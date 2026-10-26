@@ -22,6 +22,7 @@ import { companySpendThisMonth, getApiKey, recordUsage } from "./keys.mjs";
 import { endRun, ensureMeteringProxy, registerRun } from "./metering-proxy.mjs";
 import { PROVIDERS, providerForRun } from "./ai-providers.mjs";
 import { currentRequestStore, currentTenant, tenantForCurrentRequest } from "./tenant.mjs";
+import { SECRET_NAME } from "./secret-env.mjs";
 
 export class AiAccessError extends Error {
   constructor(message, { status = 402, code = "ai-access-required" } = {}) {
@@ -118,7 +119,27 @@ export async function prepareAiRun({ adminRoot, kind = "", env = process.env }) 
   } else {
     const ownKey = getApiKey(db, user.id, env);
     if (ownKey) {
-      runEnv = { ANTHROPIC_API_KEY: ownKey };
+      // Through the local proxy too: the agent gets a one-run token, never the
+      // user's real key, so a prompt injected through a job posting can't read
+      // the key out of the agent's environment. Usage is recorded as the
+      // user's own (no cap).
+      const { port } = await ensureMeteringProxy({ companyKey: companyApiKey(env) });
+      runToken = registerRun({
+        userId: user.id,
+        capUsd: Infinity,
+        spentUsd: 0,
+        upstreamKey: ownKey,
+        onUsage: ({ usage, costUsd }) =>
+          recordUsage(db, {
+            userId: user.id,
+            source: "own",
+            kind,
+            inputTokens: (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0),
+            outputTokens: usage.output_tokens || 0,
+            costUsd,
+          }),
+      });
+      runEnv = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_API_KEY: runToken };
     } else if (user.plan === "company") {
       const companyKey = companyApiKey(env);
       if (!companyKey) {
@@ -169,7 +190,6 @@ export async function prepareAiRun({ adminRoot, kind = "", env = process.env }) 
 // environment (session and encryption secrets, the data-repo token, the
 // owner's Claude token, SMTP and company keys) stays out.
 const PASS_THROUGH = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "NODE_ENV", "PLAYWRIGHT_BROWSERS_PATH", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"];
-const SECRET_NAME = /(KEY|TOKEN|SECRET|PASS|PAT|CREDENTIAL|COOKIE|SESSION|AUTH)/i;
 
 /** The environment a user's agent gets. Pure, for tests. */
 export function tenantEnv({ root, runEnv, callerEnv = {}, serverEnv = process.env }) {

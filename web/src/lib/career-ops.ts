@@ -26,6 +26,7 @@ import { pdfIndexEntryForReport } from "@/lib/apply/cv-selection.mjs";
 import { NOTES_START, NOTES_END, profilePath as profileMemoryPath, readProfileMemory } from "@/lib/profile-memory.mjs";
 import { normalizeMemoryFact } from "@/lib/memory-fact.mjs";
 import { currentTenant } from "@/lib/accounts/tenant.mjs";
+import { withoutSecrets } from "@/lib/accounts/secret-env.mjs";
 
 /**
  * Resolve the career-ops "home" — the directory holding the user's sibling
@@ -57,7 +58,10 @@ export function codeRoot(): string {
  */
 export function scriptEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const root = careerOpsRoot();
-  return { ...process.env, ...extra, CAREER_OPS_ROOT: root, CAREER_OPS_DATA_DIR: root };
+  // A regular user's scripts (PDF rendering, report saving…) get no server
+  // secrets: the HTML they render is partly built from job postings.
+  const base = (currentTenant(ownerDataRoot()).kind === "user" ? withoutSecrets(process.env) : process.env) as NodeJS.ProcessEnv;
+  return { ...base, ...extra, CAREER_OPS_ROOT: root, CAREER_OPS_DATA_DIR: root };
 }
 
 /** Where edits to the account's CV, profile and scan targets keep their backups (synced with the data). */
