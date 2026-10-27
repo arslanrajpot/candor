@@ -61,6 +61,32 @@ const EXTRACTOR_CLOSED_LINE = /^Applications closed\b.*$/m;
 // thin page) stay out: a false "closed" would hide a live job.
 const CLOSED_CODES = new Set(["expired_body", "deadline_passed"]);
 
+async function loadGuard(root) {
+  const mod = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ pathToFileURL(path.join(root, "liveness-browser.mjs")).href);
+  return mod.validateUrlSecurity;
+}
+
+/** Why fetching this URL is refused (it resolves to a private address), or null. */
+async function privateTargetReason(url, root, guard) {
+  let check = guard;
+  if (check === undefined) {
+    try {
+      check = await loadGuard(root);
+    } catch {
+      check = null; // no core checkout: the scripts' own hostname checks still apply
+    }
+  }
+  if (!check) return null;
+  try {
+    await check(url);
+    return null;
+  } catch (err) {
+    const message = String(err?.message ?? err);
+    // Only the guard's own refusal blocks; a DNS failure is left to the fetch.
+    return /Access denied|private|blocked/i.test(message) ? message : null;
+  }
+}
+
 async function loadClassifier(root) {
   const mod = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ pathToFileURL(path.join(root, "liveness-core.mjs")).href);
   return mod.classifyLiveness;
@@ -89,10 +115,17 @@ export function closedReason(text, url, classify) {
  * @param {string} url
  * @param {string} root career-ops checkout (holds fetch-jd.mjs / browser-extract.mjs)
  * @param {{ exec?: typeof execFileAsync, classify?: Function | null }} [deps] injectable for tests
- * @returns {Promise<{ text: string, via: "ats-api" | "browser", closed: string | null } | null>}
- *   `closed` explains why the posting is closed; the caller stops before spending anything.
+ * @returns {Promise<{ text: string, via: "ats-api" | "browser" | "blocked", closed: string | null, blocked?: string } | null>}
+ *   `closed` explains why the posting is closed and `blocked` why the address is
+ *   refused; either way the caller stops before spending anything.
  */
 export async function prefetchJdText(url, root, deps = {}) {
+  if (!isHttpUrl(url)) return null;
+  // The address must be public. The scripts below check the hostname's text;
+  // this resolves it, so a name pointing at this server or its network (or a
+  // cloud metadata address) is refused before anything fetches it.
+  const blocked = await privateTargetReason(url, root, deps.guard);
+  if (blocked) return { text: "", via: "blocked", closed: null, blocked };
   const found = await fetchJdText(url, root, deps);
   if (!found) return null;
   let classify = deps.classify;

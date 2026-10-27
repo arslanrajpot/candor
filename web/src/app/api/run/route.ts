@@ -196,6 +196,14 @@ export async function POST(req: Request) {
   // JavaScript-rendered boards, so fetch it here with the core's own scripts and
   // hand the agent the text. A miss (null) keeps the old WebFetch path.
   const prefetched = kind === "evaluate" ? await prefetchJdText(input, careerOpsRoot()) : null;
+  // The link points at a private network address (this server, its network, cloud metadata).
+  if (prefetched?.blocked) {
+    bail();
+    return new Response(JSON.stringify({ error: "That link points to a private network address, so it can't be fetched. Use the posting's public link.", code: "private-address" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   // The posting itself says it's closed: stop here, before any AI run is paid for.
   if (prefetched?.closed) {
     bail();
@@ -215,8 +223,8 @@ export async function POST(req: Request) {
     postedAt,
     lang,
     cvTemplate,
-    jdText: prefetched?.text,
-    jdFence: prefetched ? randomUUID().slice(0, 12) : undefined,
+    jdText: prefetched?.text || undefined,
+    jdFence: prefetched?.text ? randomUUID().slice(0, 12) : undefined,
     reportFile: pdfPaths?.reportFile ?? (coverRequest?.ok ? coverRequest.reportFile : undefined),
     coverBrief: coverRequest?.ok ? coverRequest.brief : undefined,
     profile: profileRef(careerOpsRoot()),

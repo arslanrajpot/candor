@@ -102,3 +102,31 @@ test("the real core classifier reads an explicit closed banner in a full posting
   const live = await prefetchJdText(URL_, root, { exec: fakeExec({ "fetch-jd.mjs": () => ({ stdout: BODY }) }) });
   assert.equal(live.closed, null);
 });
+
+// --- private addresses ----------------------------------------------------------
+
+test("a link that resolves to a private address is refused before anything fetches it", async () => {
+  let fetched = false;
+  const exec = fakeExec({ "fetch-jd.mjs": () => { fetched = true; return { stdout: BODY }; } });
+  const guard = async () => { throw new Error("Access denied: Egress guard blocked private target IP 169.254.169.254"); };
+  const got = await prefetchJdText("https://metadata.attacker.example/latest", "/root", { exec, guard, classify: null });
+  assert.equal(got.via, "blocked");
+  assert.match(got.blocked, /169\.254\.169\.254/);
+  assert.equal(fetched, false);
+});
+
+test("a DNS hiccup isn't mistaken for a private address", async () => {
+  const exec = fakeExec({ "fetch-jd.mjs": () => ({ stdout: BODY }) });
+  const guard = async () => { throw new Error("getaddrinfo EAI_AGAIN boards.greenhouse.io"); };
+  const got = await prefetchJdText(URL_, "/root", { exec, guard, classify: null });
+  assert.equal(got.via, "ats-api");
+});
+
+test("the real core guard refuses loopback and metadata addresses", async () => {
+  const root = new URL("../../..", import.meta.url).pathname;
+  const exec = fakeExec({ "fetch-jd.mjs": () => ({ stdout: BODY }) });
+  for (const url of ["http://127.0.0.1:3300/api/admin/users", "http://169.254.169.254/latest/meta-data/", "http://localhost/"]) {
+    const got = await prefetchJdText(url, root, { exec, classify: null });
+    assert.equal(got?.via, "blocked", url);
+  }
+});
