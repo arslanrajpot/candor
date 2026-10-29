@@ -42,6 +42,8 @@ const OS_SCHEDULERS: Record<string, { title: string; install: string } | undefin
   win32: { title: "Windows Task Scheduler Integration", install: "web/scripts/install-scan-schedule.ps1" },
   darwin: { title: "macOS launchd Integration", install: "sh web/scripts/install-scan-schedule.sh" },
   linux: { title: "Linux cron Integration", install: "sh web/scripts/install-scan-schedule.sh" },
+  // The hosted service: GitHub Actions checks for due jobs every hour (lib/hosted-schedule.mjs).
+  hosted: { title: "Hourly via GitHub Actions", install: "the sweeps workflow" },
 };
 
 export function ScheduledJobsView() {

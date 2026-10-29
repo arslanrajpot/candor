@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { careerOpsRoot } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import { readLockStatus } from "./scheduled-jobs-store.mjs";
+import { isHostedService, nextHostedCheck } from "./hosted-schedule.mjs";
 import { osScheduleStatus } from "./scheduled-os-schedule.mjs";
 import { scheduledRunnerResourcePath, scheduledStorePath } from "./scheduled-runner-path.mjs";
 
@@ -102,6 +103,15 @@ export async function schedulerStatus(): Promise<SchedulerStatus> {
   const runner = path.join(resolveCodeRoot(process.cwd(), process.env), "web", "scripts", "scheduled-jobs-runner.mjs");
   const runnerLock = scheduledRunnerResourcePath(scheduledStorePath(root));
   const lock = readLockStatus(runnerLock, { staleMs: 25 * 60 * 1_000 * 3 + 60_000 });
+  if (isHostedService()) {
+    // No OS scheduler on the hosted service; GitHub Actions runs due jobs hourly.
+    return {
+      platform: "hosted" as NodeJS.Platform,
+      available: fs.existsSync(runner),
+      running: lock.active && !lock.stale,
+      task: { exists: true, enabled: true, status: "hourly via GitHub Actions", nextRun: nextHostedCheck(), lastRun: null },
+    };
+  }
   return {
     platform: process.platform,
     available: fs.existsSync(runner),

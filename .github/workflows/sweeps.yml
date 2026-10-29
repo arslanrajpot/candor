@@ -32,6 +32,10 @@ on:
                           #                     draft-apply-sweep.sh itself)
     - cron: '0 5 * * 0'   # 10:00 PKT Sunday -> portal-health-sweep.sh
     - cron: '0 15 * * 0'  # 20:00 PKT Sunday -> weekly-rollup.sh
+    - cron: '20 * * * *'  # hourly -> scheduled: due jobs from the dashboard's
+                          #           Scheduled scans page (the hosted
+                          #           service has no cron and sleeps when idle;
+                          #           see web/src/lib/hosted-schedule.mjs)
     - cron: '0 4 * * 1,4' # 09:00 PKT Mon & Thu -> followup-sweep.sh (matches
                           #                        docs/AUTOMATION.md's
                           #                        documented `0 9 * * 1,4`
@@ -48,6 +52,7 @@ on:
           - portalhealth
           - weeklyrollup
           - followup
+          - scheduled
 
 concurrency:
   group: career-ops-sweep
@@ -81,7 +86,41 @@ jobs:
       - name: Overlay personal data onto the code checkout
         run: rsync -a --exclude='.git' candor-data/ candor/
 
+      - name: Determine which sweep this trigger means to run
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "job=${{ github.event.inputs.job }}" >> "$GITHUB_OUTPUT"
+          else
+            case "${{ github.event.schedule }}" in
+              '0 0 * * *')  echo "job=morningscan" >> "$GITHUB_OUTPUT" ;;
+              '55 0 * * *') echo "job=shortlist" >> "$GITHUB_OUTPUT" ;;
+              '0 5 * * 0')  echo "job=portalhealth" >> "$GITHUB_OUTPUT" ;;
+              '0 15 * * 0') echo "job=weeklyrollup" >> "$GITHUB_OUTPUT" ;;
+              '0 4 * * 1,4') echo "job=followup" >> "$GITHUB_OUTPUT" ;;
+              '20 * * * *') echo "job=scheduled" >> "$GITHUB_OUTPUT" ;;
+              *)            echo "job=unknown" >> "$GITHUB_OUTPUT" ;;
+            esac
+          fi
+
+      # The hourly trigger only does work when a scheduled scan is due; most
+      # hours this reads one JSON file and stops.
+      - name: Check for due scheduled scans
+        id: due
+        if: steps.pick.outputs.job == 'scheduled'
+        working-directory: candor
+        run: |
+          due=$(node -e '
+            import("./web/src/lib/hosted-schedule.mjs").then(({ hasDueJob }) => {
+              let store = null;
+              try { store = JSON.parse(require("fs").readFileSync("data/scheduled-jobs.json", "utf8")); } catch {}
+              console.log(hasDueJob(store) ? "true" : "false");
+            })')
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+          echo "scheduled scans due: $due"
+
       - name: Install dependencies
+        if: steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true'
         working-directory: candor
         env:
           # None of these 6 scheduled scripts drive a real browser — Playwright's
@@ -97,23 +136,8 @@ jobs:
         # installed.
         run: npm install
 
-      - name: Determine which sweep this trigger means to run
-        id: pick
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "job=${{ github.event.inputs.job }}" >> "$GITHUB_OUTPUT"
-          else
-            case "${{ github.event.schedule }}" in
-              '0 0 * * *')  echo "job=morningscan" >> "$GITHUB_OUTPUT" ;;
-              '55 0 * * *') echo "job=shortlist" >> "$GITHUB_OUTPUT" ;;
-              '0 5 * * 0')  echo "job=portalhealth" >> "$GITHUB_OUTPUT" ;;
-              '0 15 * * 0') echo "job=weeklyrollup" >> "$GITHUB_OUTPUT" ;;
-              '0 4 * * 1,4') echo "job=followup" >> "$GITHUB_OUTPUT" ;;
-              *)            echo "job=unknown" >> "$GITHUB_OUTPUT" ;;
-            esac
-          fi
-
       - name: Run sweep
+        if: steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true'
         working-directory: candor
         env:
           CAREER_OPS_CLI: gemini
@@ -126,6 +150,13 @@ jobs:
             portalhealth) zsh scripts/portal-health-sweep.sh ;;
             weeklyrollup) zsh scripts/weekly-rollup.sh ;;
             followup)     zsh scripts/followup-sweep.sh ;;
+            scheduled)
+              # One due job per runner call; keep going until it reports idle.
+              for i in 1 2 3 4 5 6; do
+                out=$(node web/scripts/scheduled-jobs-runner.mjs) || { echo "$out"; exit 1; }
+                echo "$out"
+                case "$out" in *'"status":"idle"'*) break ;; esac
+              done ;;
             *) echo "No sweep mapped for this trigger (schedule='${{ github.event.schedule }}')"; exit 1 ;;
           esac
 
@@ -137,7 +168,7 @@ jobs:
       # locked, no-op-when-empty operation (confirmed via --dry-run), so it's
       # fine to run after every job, not just the ones that produce TSVs.
       - name: Merge any pending tracker additions
-        if: always()
+        if: always() && (steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true')
         working-directory: candor
         run: node merge-tracker.mjs
 
