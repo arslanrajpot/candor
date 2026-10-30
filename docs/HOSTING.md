@@ -152,6 +152,16 @@ script's own log is at `/data/state/render-start.log` inside the container and
 in Render's **Logs** tab. It no longer lives in `data/logs`, which made
 `candor-data` take a commit every two minutes.
 
+**Scheduled scans on the hosted service.** Render's free instance has no cron
+and sleeps when idle, so the jobs on the Scheduled scans page are run by the
+sweeps workflow instead. Once an hour it reads `data/scheduled-jobs.json` from
+`candor-data` and, only when a job is due, runs it and pushes the results. The
+page shows this as "Hourly via GitHub Actions".
+
+**Errors** are written to the server log (Render's **Logs** tab) as one JSON
+line each, with the digest the error page shows. Headers, query strings and
+request bodies are left out.
+
 ## What's still out of scope
 
 - `websearch-discovery-sweep.sh` stays Mac-only (unrelated to this change —
@@ -205,6 +215,16 @@ Confirming an email address takes the link **and** the password chosen at
 sign-up. That way, someone who registers another person's address first can
 never end up owning the account: they have no access to the inbox, and the
 owner's own password is the one that gets activated.
+
+**Accounts and their data.** On the AI access page a user can change their
+password, sign out on every device, download everything in their workspace as
+one JSON file, and delete their account (it needs their password; the
+administrator's account can't be deleted there). Sign-in limits are per
+address and per account; the address is the one Cloudflare reports, not a
+header the client can set. At most three confirmation or reset emails go to
+one address per hour. When an email can't be sent, the link is written to the
+log in full only for the administrator's address; for everyone else the token
+is cut short.
 
 ### What users get
 

@@ -10,6 +10,7 @@
 // log so the administrator can still finish signing up.
 import nodemailer from "nodemailer";
 import { BRAND_NAME } from "./brand.mjs";
+import { adminEmails } from "./config.mjs";
 
 let transporter;
 
@@ -60,13 +61,27 @@ export async function sendViaHttp(provider, { to, subject, text, html }, fetchIm
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/**
+ * The link as it may appear in the server log. Whoever can read the log could
+ * otherwise use a reset link to take over the account, so the full link is
+ * logged only for an administrator's own address (the lock-out escape hatch:
+ * the owner can always confirm or reset their own account from the log); for
+ * everyone else the token is cut short.
+ */
+export function loggableLink(to, link, env = process.env) {
+  if (adminEmails(env).has(String(to).trim().toLowerCase())) return link;
+  // Local testing only (the end-to-end test reads links from the log): never set it on a real host.
+  if (env.CANDOR_LOG_EMAIL_LINKS === "1") return link;
+  return String(link).replace(/([?&]token=)([^&#]{6})[^&#]*/i, "$1$2…(redacted)");
+}
+
 async function send(to, subject, intro, link, footer) {
   const text = `${intro}\n\n${link}\n\n${footer}`;
   const html = `<p>${escapeHtml(intro)}</p><p><a href="${escapeHtml(link)}">${escapeHtml(link)}</a></p><p style="color:#666">${escapeHtml(footer)}</p>`;
   const http = httpProvider();
   const t = http ? null : getTransporter();
   if (!http && !t) {
-    console.warn(`[accounts] email is not configured — "${subject}" for ${to} was NOT emailed. Link:\n  ${link}`);
+    console.warn(`[accounts] email is not configured — "${subject}" for ${to} was NOT emailed. Link:\n  ${loggableLink(to, link)}`);
     return { sent: false };
   }
   try {
@@ -78,8 +93,9 @@ async function send(to, subject, intro, link, footer) {
     }
     return { sent: true };
   } catch (err) {
-    // Log the link too, so a misconfigured mailer can't lock the administrator out.
-    console.error(`[accounts] sending "${subject}" to ${to} failed: ${err?.message}. Link:\n  ${link}`);
+    // Log the link too (in full for the administrator only), so a misconfigured
+    // mailer can't lock the owner out.
+    console.error(`[accounts] sending "${subject}" to ${to} failed: ${err?.message}. Link:\n  ${loggableLink(to, link)}`);
     throw err;
   }
 }

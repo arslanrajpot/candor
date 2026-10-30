@@ -514,6 +514,13 @@ export function recursiveDirWalkers(src) {
 // The two walks that stay hand-rolled, each with the reason it cannot be the
 // shared one. An entry here is a review event, not a formality.
 const EXEMPT = new Map([
+  ['web/src/lib/accounts/account-data.mjs', [
+    'walk',
+    // Exports one account's workspace from inside the web app, which can't
+    // import the core's lib/ (the web bundle has its own copies of the core
+    // modules it uses). It never follows a symlink, so the links every
+    // workspace has into the app's code, or any nested checkout, are skipped.
+  ]],
   ['plugins/_lock.mjs', [
     'walk',
     // Hashes a third-party plugin tree for integrity. It must THROW on a

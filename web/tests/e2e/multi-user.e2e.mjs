@@ -100,6 +100,8 @@ before(async () => {
       CANDOR_WORKSPACES_DIR: join(work, "workspaces"),
       // Runs as the developer, not root: no per-user Linux accounts.
       CANDOR_ISOLATE_RUNS: "0",
+      // The confirmation links are read from the log below; a real host only logs the admin's.
+      CANDOR_LOG_EMAIL_LINKS: "1",
       CANDOR_BREVO_API_KEY: "",
       CANDOR_RESEND_API_KEY: "",
       CANDOR_SMTP_USER: "",
