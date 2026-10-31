@@ -8,7 +8,7 @@
 // push on shutdown. Needs bash, git and rsync, so it is skipped on Windows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,27 +18,37 @@ const HERE = join(dirname(fileURLToPath(import.meta.url)), 'render-start');
 const has = (cmd) => spawnSync(cmd, ['--version'], { stdio: 'ignore' }).status === 0;
 const skip = process.platform === 'win32' ? 'needs bash' : !has('rsync') ? 'needs rsync' : !has('git') ? 'needs git' : false;
 
-for (const [name, script] of [
-  ['restore, snapshots, conflicts, deletions and shutdown push', 'sync.sh'],
-  ['an unresolvable conflict is saved to a rescue branch and syncing continues', 'rescue.sh'],
-]) {
-  test(`render-start.sh: ${name}`, { skip, timeout: 420_000 }, () => {
-    const work = mkdtempSync(join(tmpdir(), 'render-start-'));
-    try {
-      const run = spawnSync('bash', [join(HERE, script), work], { encoding: 'utf8', timeout: 400_000 });
-      const out = `${run.stdout}${run.stderr}`;
-      // On failure show the failed checks and the end of the script's log, not every line.
-      const summary = () => {
-        const lines = out.split("\n");
-        const fails = lines.filter((l) => l.startsWith("FAIL "));
-        const log = lines.slice(lines.indexOf("---- run.log") + 1).slice(-40);
-        return [`exit ${run.status}${run.signal ? ` (${run.signal})` : ""}`, ...fails, "--- log tail:", ...log].join("\n");
-      };
-      assert.equal(run.status, 0, summary());
-      assert.match(out, /---- 0 failure\(s\)/, summary());
-    } finally {
+// Both scenarios run at once: each is mostly waiting on the script's sync
+// cycles, and one after the other they ran past the suite budget under a
+// loaded parallel test run.
+function runScenario(script) {
+  const work = mkdtempSync(join(tmpdir(), 'render-start-'));
+  return new Promise((resolve) => {
+    const child = spawn('bash', [join(HERE, script), work], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    const timer = setTimeout(() => child.kill('SIGKILL'), 100_000);
+    child.on('close', (status, signal) => {
+      clearTimeout(timer);
       spawnSync('pkill', ['-f', join(work, 'bin', 'server.mjs')]);
       rmSync(work, { recursive: true, force: true });
-    }
+      resolve({ status, signal, out });
+    });
   });
 }
+
+function summary({ status, signal, out }) {
+  const lines = out.split('\n');
+  const fails = lines.filter((l) => l.startsWith('FAIL '));
+  const log = lines.slice(lines.indexOf('---- run.log') + 1).slice(-40);
+  return [`exit ${status}${signal ? ` (${signal})` : ''}`, ...fails, '--- log tail:', ...log].join('\n');
+}
+
+test('render-start.sh: restore, snapshots, conflicts, deletions, shutdown push, and the rescue branch', { skip, timeout: 110_000 }, async () => {
+  const [sync, rescue] = await Promise.all([runScenario('sync.sh'), runScenario('rescue.sh')]);
+  assert.equal(sync.status, 0, summary(sync));
+  assert.match(sync.out, /---- 0 failure\(s\)/, summary(sync));
+  assert.equal(rescue.status, 0, summary(rescue));
+  assert.match(rescue.out, /---- 0 failure\(s\)/, summary(rescue));
+});

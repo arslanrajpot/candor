@@ -9,7 +9,7 @@ export TESTROOT="$T" APP="$T/app"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export CANDOR_APP_DIR="$T/app" CANDOR_SYNC_DATA_DIR="$T/data/live" CANDOR_SYNC_STATE_DIR="$T/data/state"
 export CANDOR_DATA_PAT=x CANDOR_SYNC_SKIP_GIT_CONFIG=1 CANDOR_DATA_REMOTE_URL="$T/origin.git"
-export CANDOR_SYNC_FETCH_CMD="$T/bin/fetch" CANDOR_DATA_SYNC_INTERVAL=3 CANDOR_SERVER_CMD="node $T/bin/server.mjs"
+export CANDOR_SYNC_FETCH_CMD="$T/bin/fetch" CANDOR_DATA_SYNC_INTERVAL=1 CANDOR_SERVER_CMD="node $T/bin/server.mjs"
 export PATH="$T/bin:$PATH"
 fails=0
 waitfor() { local i; for i in $(seq 1 240); do eval "$1" && return 0; sleep 0.5; done; return 1; }
