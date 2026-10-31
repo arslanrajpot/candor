@@ -210,8 +210,8 @@ export function TodayDashboard({
               Open pipeline
             </Link>
           </div>
-          {/* Always within reach: evaluating a posting is the core action, not just a setup step. */}
-          {(inBetween || !canExplore) && <QuickEvaluate />}
+          {/* Always within reach, for everyone: evaluating a posting is the core action. */}
+          <QuickEvaluate />
         </div>
       </section>
 

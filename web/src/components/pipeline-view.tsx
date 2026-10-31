@@ -180,6 +180,8 @@ export function PipelineView({
             <span className="tabular-nums">{inboxCount}</span> in inbox ·{" "}
             <span className="tabular-nums">{visibleApplications.length}</span> tracked
           </p>
+          {/* Evaluate any posting from here, whatever tab is open. */}
+          <QuickEvaluate page="/pipeline" className="mt-4" />
         </div>
         {/* the tracker has its own search; the inbox brings its own facet filters */}
         {visibleTab !== "INBOX" && (
@@ -487,9 +489,8 @@ function InboxEmpty({ tracked }: { tracked: number }) {
         ) : (
           <>
             <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
-              Paste a job posting&apos;s link to get an honest fit report. It&apos;s added here with its score.
+              Paste a job posting&apos;s link in the box above to get an honest fit report. It&apos;s added here with its score.
             </p>
-            <QuickEvaluate page="/pipeline" className="mx-auto mt-5 max-w-xl text-left" />
           </>
         )}
       </div>
