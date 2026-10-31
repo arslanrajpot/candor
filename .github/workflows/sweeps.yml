@@ -123,11 +123,8 @@ jobs:
         if: steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true'
         working-directory: candor
         env:
-          # None of these 6 scheduled scripts drive a real browser — Playwright's
-          # own download of a Chromium binary (career-ops's postinstall hook,
-          # used elsewhere for JD-fetch fallback / PDF rendering) is slow and
-          # occasionally flaky on a fresh CI runner, and the code that would
-          # use it already degrades gracefully when it's absent.
+          # The browser is installed by its own step below (cached, and only
+          # for the jobs that read postings), not by the postinstall hook.
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 'true'
         # root package-lock.json is deliberately gitignored in this project
         # (only web/package-lock.json is tracked), so `npm ci` — which
@@ -135,6 +132,31 @@ jobs:
         # correct command for how this project actually expects to be
         # installed.
         run: npm install
+
+      # The digest reads each shortlisted posting's text before scoring it.
+      # ATS boards answer over an API, but every other site (justjoin.it,
+      # Wellfound, company career pages…) needs a real browser. Without one,
+      # most postings failed with "Executable doesn't exist" and were skipped
+      # unscored (25 of 35 on 2026-12-05). Cached per Playwright version.
+      - name: Cache the Playwright browser
+        if: contains(fromJSON('["morningscan","shortlist","scheduled"]'), steps.pick.outputs.job) && (steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true')
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('candor/package.json') }}
+
+      - name: Install the Playwright browser
+        if: contains(fromJSON('["morningscan","shortlist","scheduled"]'), steps.pick.outputs.job) && (steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true')
+        working-directory: candor
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install --with-deps chromium
+          else
+            # The browser binary is cached; its system libraries are not.
+            npx playwright install-deps chromium
+          fi
+          node -e "import('playwright').then(async ({ chromium }) => { const b = await chromium.launch(); await b.close(); console.log('chromium launches'); })"
 
       - name: Run sweep
         if: steps.pick.outputs.job != 'scheduled' || steps.due.outputs.due == 'true'

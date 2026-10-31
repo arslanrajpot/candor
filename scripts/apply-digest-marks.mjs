@@ -52,19 +52,91 @@ export function parseDigestResults(json) {
 }
 
 /**
+ * A SKIP whose posting text never loaded (a fetch failure, not a judgement) is
+ * retried instead of being checked off: it stays unchecked, tagged
+ * "digest: unread", so tomorrow's shortlist offers it again. After this many
+ * unread runs it is checked off as "couldn't read", so a dead link can't loop
+ * forever. Before this, every unreadable posting (most non-ATS boards, while
+ * the sweep had no browser) was checked off as SKIP and never looked at again.
+ */
+export const MAX_UNREAD_RUNS = 3;
+
+/** Group a fetch error into a short reason for the digest. */
+export function unreadReason(jdError) {
+  const e = String(jdError ?? '');
+  if (/Executable doesn't exist|browserType\.launch|playwright install/i.test(e)) return 'browser not available';
+  if (/40[13]|login|sign.?in|captcha|access denied|forbidden|bot/i.test(e)) return 'login wall or blocked';
+  if (/timeout|timed out/i.test(e)) return 'timed out';
+  if (/404|410|not found|closed|no longer/i.test(e)) return 'gone';
+  return 'other';
+}
+
+/**
+ * URLs whose text the pre-fetch couldn't load, from digest-jd-cache-{date}.json.
+ * @param {string} json
+ * @returns {Map<string, string>} url -> reason
+ */
+export function parseUnread(json) {
+  const out = new Map();
+  let rows;
+  try {
+    rows = JSON.parse(json);
+  } catch {
+    return out;
+  }
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row.url !== 'string') continue;
+    if (row.jdText || row.localPdfPath || !row.jdError) continue;
+    out.set(row.url, unreadReason(row.jdError));
+  }
+  return out;
+}
+
+/**
+ * Add a "Couldn't read" line to the day's digest, so postings that never
+ * loaded are visible instead of silently skipped. Idempotent per date.
+ * @param {string} digestMd
+ * @param {Map<string, string>} unread url -> reason (only those this run handled)
+ */
+export function withUnreadSummary(digestMd, unread) {
+  if (!unread.size || /^## Couldn't read$/m.test(digestMd)) return digestMd;
+  const byReason = new Map();
+  for (const reason of unread.values()) byReason.set(reason, (byReason.get(reason) ?? 0) + 1);
+  const hosts = new Map();
+  for (const url of unread.keys()) {
+    let host = 'unknown';
+    try { host = new URL(url).hostname; } catch { /* keep unknown */ }
+    hosts.set(host, (hosts.get(host) ?? 0) + 1);
+  }
+  const list = (m) => [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(', ');
+  return `${digestMd.replace(/\s*$/, '')}\n\n## Couldn't read\n\n${unread.size} posting(s) couldn't be loaded, so they weren't scored: ${list(byReason)}. Sites: ${list(hosts)}. Each is retried on the next run${MAX_UNREAD_RUNS > 1 ? ` (up to ${MAX_UNREAD_RUNS} tries)` : ''}.\n`;
+}
+
+/**
  * @param {string} pipelineMd
  * @param {Map<string, {verdict: string, score: number|null}>} results url -> {verdict, score}
  * @param {string} date - YYYY-MM-DD, for the appended suffix
- * @returns {{ text: string, marked: number }}
+ * @param {{ unread?: Map<string, string> }} [opts] postings whose text never loaded
+ * @returns {{ text: string, marked: number, retrying: number }}
  */
-export function markDigestResults(pipelineMd, results, date) {
+export function markDigestResults(pipelineMd, results, date, { unread = new Map() } = {}) {
   let marked = 0;
+  let retrying = 0;
   const text = pipelineMd
     .split('\n')
     .map((line) => {
       const m = line.match(/^- \[ \] (https?:\/\/\S+)(.*)$/);
       if (!m || !results.has(m[1])) return line;
       const { verdict, score } = results.get(m[1]);
+      if (verdict === 'SKIP' && unread.has(m[1])) {
+        const runs = (m[2].match(/— digest: unread \(/g) || []).length + 1;
+        if (runs < MAX_UNREAD_RUNS) {
+          retrying++;
+          return `- [ ] ${m[1]}${m[2]} — digest: unread (${date})`;
+        }
+        marked++;
+        return `- [x] ${m[1]}${m[2]} — digest: SKIP couldn't read (${date})`;
+      }
       const suffix =
         verdict === 'SKIP' || score === null
           ? ` — digest: SKIP (${date})`
@@ -73,7 +145,7 @@ export function markDigestResults(pipelineMd, results, date) {
       return `- [x] ${m[1]}${m[2]}${suffix}`;
     })
     .join('\n');
-  return { text, marked };
+  return { text, marked, retrying };
 }
 
 function main() {
@@ -96,14 +168,27 @@ function main() {
   }
 
   const results = parseDigestResults(readFileSync(resultsPath, 'utf8'));
-  const { text, marked } = markDigestResults(readFileSync(pipelinePath, 'utf8'), results, date);
-  if (!dryRun && marked > 0) {
+  const cachePath = join(root, 'data', `digest-jd-cache-${date}.json`);
+  const allUnread = existsSync(cachePath) ? parseUnread(readFileSync(cachePath, 'utf8')) : new Map();
+  // Only postings this run actually reported as SKIP.
+  const unread = new Map([...allUnread].filter(([url]) => results.get(url)?.verdict === 'SKIP'));
+  const { text, marked, retrying } = markDigestResults(readFileSync(pipelinePath, 'utf8'), results, date, { unread });
+  if (!dryRun && (marked > 0 || retrying > 0)) {
     const tmp = `${pipelinePath}.tmp`;
     writeFileSync(tmp, text);
     renameSync(tmp, pipelinePath);
   }
+  const digestPath = join(root, 'reports', `daily-digest-${date}.md`);
+  if (!dryRun && unread.size && existsSync(digestPath)) {
+    const before = readFileSync(digestPath, 'utf8');
+    const after = withUnreadSummary(before, unread);
+    if (after !== before) {
+      writeFileSync(`${digestPath}.tmp`, after);
+      renameSync(`${digestPath}.tmp`, digestPath);
+    }
+  }
   console.log(
-    `apply-digest-marks: ${results.size} result(s), ${marked} pending line(s) ${dryRun ? 'would be ' : ''}marked`,
+    `apply-digest-marks: ${results.size} result(s), ${marked} pending line(s) ${dryRun ? 'would be ' : ''}marked, ${retrying} unread posting(s) kept for a retry`,
   );
 }
 
