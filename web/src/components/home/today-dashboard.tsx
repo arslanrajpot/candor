@@ -49,6 +49,9 @@ export function TodayDashboard({
   const [freshCount, setFreshCount] = useState(0);
   const [freshLoading, setFreshLoading] = useState(true);
   const [freshError, setFreshError] = useState(false);
+  // Six cards at a time; "Show more" reveals the next six.
+  const [awaitingShown, setAwaitingShown] = useState(PAGE);
+  const [freshShown, setFreshShown] = useState(PAGE);
   const requestGeneration = useRef(0);
   const router = useRouter();
   const dateLabel = useMemo(() => new Date().toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }), []);
@@ -116,11 +119,18 @@ export function TodayDashboard({
   // Awaiting decision: scored (Evaluated) but no terminal status yet. The
   // ordering lives in lib/home/awaiting.mjs so it can be tested — see the file
   // for why "first six in the array" was a bug waiting for #3529.
-  const awaiting = useMemo(() => pickAwaitingDecision(applications, scoreNum), [applications]);
+  // The whole queue (not the first six), so the counts are real; the cards
+  // are paged below.
+  const awaiting = useMemo(() => pickAwaitingDecision(applications, scoreNum, Infinity), [applications]);
   // With the legitimacy, a flagged posting is grouped as the report page
   // labels it (#5300), so "Apply next" below never points at one.
   const awaitingGroups = useMemo(() => groupAwaiting(awaiting, (a) => legitimacy[a.n]), [awaiting, legitimacy]);
   const recommended = awaitingGroups.find(([label]) => label === "Recommended")?.[1] ?? [];
+  const groupCount = useMemo(() => new Map(awaitingGroups.map(([label, group]) => [label, group.length])), [awaitingGroups]);
+  const shownGroups = useMemo(
+    () => groupAwaiting(awaiting.slice(0, awaitingShown), (a) => legitimacy[a.n]),
+    [awaiting, awaitingShown, legitimacy],
+  );
 
   const newThisWeek = freshCount;
   const dataLoading = followupsLoading || freshLoading;
@@ -261,7 +271,11 @@ export function TodayDashboard({
 
       {/* B. Awaiting your decision */}
       {awaiting.length > 0 && (
-        <Section icon={CircleHelp} title="Awaiting your decision" hint="Best score first">
+        <Section
+          icon={CircleHelp}
+          title="Awaiting your decision"
+          hint={`${awaiting.length} waiting${recommended.length ? ` · ${recommended.length} recommended` : ""} · best score first`}
+        >
           {recommended.length > 0 && (
             <Link
               href={`/pipeline/${recommended[0].n}`}
@@ -270,9 +284,11 @@ export function TodayDashboard({
               Apply next · {companyPresentation(recommended[0]).label} {recommended[0].score} <ArrowRight className="size-4" />
             </Link>
           )}
-          {awaitingGroups.map(([label, group]) => (
+          {shownGroups.map(([label, group]) => (
             <div key={label} className="mb-3">
-              <h3 className="mb-2 text-xs font-medium text-faint">{label}</h3>
+              <h3 className="mb-2 text-xs font-medium text-faint">
+                {label} <span className="tabular-nums">({groupCount.get(label) ?? group.length})</span>
+              </h3>
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {group.map((a) => (
                   <DecisionCard key={a.n} app={a} reason={reasons[a.n]} />
@@ -280,22 +296,32 @@ export function TodayDashboard({
               </div>
             </div>
           ))}
+          <ShowMore
+            shown={Math.min(awaitingShown, awaiting.length)}
+            total={awaiting.length}
+            onMore={() => setAwaitingShown((n) => n + PAGE)}
+            allHref="/pipeline?tab=EVALUATED"
+            allLabel="Open all in Pipeline"
+          />
         </Section>
       )}
 
       {/* C. Fresh matches this week (supply loop) */}
       {!freshError && fresh.length > 0 && (
-        <Section icon={Sparkles} title="Fresh matches this week" hint="Found by your free scans · 0 tokens">
+        <Section icon={Sparkles} title="Fresh matches this week" hint={`${freshCount} found by your free scans · 0 tokens`}>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {fresh.slice(0, 6).map((o) => (
+            {fresh.slice(0, freshShown).map((o) => (
               <DiscoveryCard key={o.url} offer={o} inPipeline={inboxUrls.has(o.url)} />
             ))}
           </div>
-          {fresh.length > 6 && canExplore && (
-            <Link href="/explore?view=fresh" className="mt-3 inline-flex items-center text-sm text-muted transition hover:text-brand max-sm:min-h-[44px]">
-              See all {freshCount} →
-            </Link>
-          )}
+          {/* Paged through what was loaded; the full list lives in Explore (or the Pipeline inbox). */}
+          <ShowMore
+            shown={Math.min(freshShown, fresh.length)}
+            total={freshCount}
+            onMore={freshShown < fresh.length ? () => setFreshShown((n) => n + PAGE) : undefined}
+            allHref={canExplore ? "/explore?view=fresh" : "/pipeline"}
+            allLabel={canExplore ? `See all ${freshCount} in Explore` : "Open your inbox"}
+          />
         </Section>
       )}
 
@@ -315,6 +341,32 @@ export function TodayDashboard({
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+const PAGE = 6;
+
+// "Showing 6 of 14", a button for the next six, and a link to the full list.
+function ShowMore({ shown, total, onMore, allHref, allLabel }: { shown: number; total: number; onMore?: () => void; allHref: string; allLabel: string }) {
+  if (total <= shown) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <span className="tabular-nums text-faint">
+        Showing {shown} of {total}
+      </span>
+      {onMore && (
+        <button
+          type="button"
+          onClick={onMore}
+          className="rounded-md border border-border px-3 py-1.5 text-muted transition hover:border-brand/50 hover:text-brand max-sm:min-h-[44px]"
+        >
+          Show {Math.min(PAGE, total - shown)} more
+        </button>
+      )}
+      <Link href={allHref} className="text-muted transition hover:text-brand max-sm:min-h-[44px] max-sm:inline-flex max-sm:items-center">
+        {allLabel} →
+      </Link>
     </div>
   );
 }

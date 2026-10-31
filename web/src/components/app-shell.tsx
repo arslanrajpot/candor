@@ -21,7 +21,7 @@ import { AccessProvider } from "@/components/access-provider";
 import { instrumentSerif } from "@/lib/fonts";
 import { BRAND } from "@/lib/brand";
 import { isPublicPage } from "@/lib/public-routes.mjs";
-import { visibleNavItems, isActivePath } from "@/lib/nav-items";
+import { visibleNavItems, groupedNavItems, isActivePath } from "@/lib/nav-items";
 
 export type ShellAccount = {
   name: string;
@@ -66,7 +66,12 @@ export function AppShell({
             </span>
           </Link>
           <nav className="flex flex-col gap-1">
-            {visibleNavItems(followupsEnabled, account).map(({ href, label, icon: Icon, chip }) => {
+            {groupedNavItems(visibleNavItems(followupsEnabled, account)).map((section) => (
+              <div key={section.group} className={section.label ? "mt-4 flex flex-col gap-1" : "flex flex-col gap-1"}>
+                {section.label && (
+                  <span className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">{section.label}</span>
+                )}
+                {section.items.map(({ href, label, icon: Icon, chip }) => {
               const active = isActivePath(href, pathname);
               return (
                 <Link
@@ -89,6 +94,8 @@ export function AppShell({
                 </Link>
               );
             })}
+              </div>
+            ))}
           </nav>
 
           <WorkerPills />
@@ -103,9 +110,11 @@ export function AppShell({
                 <span className="font-mono text-[10px] text-faint">THEME</span>
               </div>
               <ThemeToggle showLabel />
-              <div className="px-1">
-                <span className={`${instrumentSerif.className} text-sm text-faint`}>{account.multiUser ? "v0" : "local-first · v0"}</span>
-              </div>
+              {!account.multiUser && (
+                <div className="px-1">
+                  <span className="text-xs text-faint">local-first</span>
+                </div>
+              )}
             </div>
           </div>
         </aside>

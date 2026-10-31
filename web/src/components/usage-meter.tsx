@@ -58,6 +58,9 @@ export function UsageMeter() {
   // The usage source is Claude's local logs; only meaningful when Claude is the CLI.
   if (cli && cli !== "claude") return null;
   if (!data) return null;
+  // No Claude activity at all (a hosted server running on API keys): two bars at
+  // 0% only raise questions.
+  if (!data.window5h?.tokens && !data.window7d?.tokens) return null;
 
   const rows = [
     { label: "5h", tokens: data.window5h?.tokens ?? 0, budget: budget.w5 },

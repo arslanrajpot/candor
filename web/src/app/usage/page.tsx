@@ -23,7 +23,7 @@ export default function UsagePage() {
   return (
     <div className="mx-auto max-w-4xl px-6 py-10">
       <div>
-        <h1 className="font-display text-2xl tracking-tight text-landing">Usage</h1>
+        <h1 className="font-display text-2xl tracking-tight text-landing">AI spending</h1>
         <p className="mt-1 text-sm text-muted">What each run cost — Evaluate, Generate CV, and Cover letter are the only kinds that spend tokens.</p>
       </div>
 

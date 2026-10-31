@@ -12,7 +12,7 @@ import { UsageMeter } from "@/components/usage-meter";
 import { AccountMenu } from "@/components/account-menu";
 import { instrumentSerif } from "@/lib/fonts";
 import { BRAND } from "@/lib/brand";
-import { visibleNavItems, isActivePath } from "@/lib/nav-items";
+import { visibleNavItems, groupedNavItems, isActivePath } from "@/lib/nav-items";
 import { useJobs } from "@/components/jobs/job-store";
 import type { ShellAccount } from "@/components/app-shell";
 
@@ -153,7 +153,12 @@ export function MobileNav({ followupsEnabled, account }: { followupsEnabled: boo
         </div>
 
         <nav className="flex flex-col gap-1 px-3">
-          {visibleNavItems(followupsEnabled, account).map(({ href, label, icon: Icon, chip }) => {
+          {groupedNavItems(visibleNavItems(followupsEnabled, account)).map((section) => (
+              <div key={section.group} className={section.label ? "mt-4 flex flex-col gap-1" : "flex flex-col gap-1"}>
+                {section.label && (
+                  <span className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">{section.label}</span>
+                )}
+                {section.items.map(({ href, label, icon: Icon, chip }) => {
             const active = isActivePath(href, pathname);
             return (
               <Link
@@ -176,6 +181,8 @@ export function MobileNav({ followupsEnabled, account }: { followupsEnabled: boo
               </Link>
             );
           })}
+              </div>
+            ))}
         </nav>
 
         <div className="px-3">
@@ -187,7 +194,7 @@ export function MobileNav({ followupsEnabled, account }: { followupsEnabled: boo
           {!account.multiUser || account.isAdmin ? <UsageMeter /> : null}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className={`${instrumentSerif.className} text-sm text-faint`}>local-first · v0</span>
+              <span className="text-xs text-faint">{account.multiUser ? "" : "local-first"}</span>
               <span className="font-mono text-[10px] text-faint">THEME</span>
             </div>
             <ThemeToggle showLabel className="bg-surface-hover/40" />
