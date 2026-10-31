@@ -11,9 +11,9 @@
 //
 // Run:  node --test tests/generate-pdf-atomic-write.test.mjs
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -29,6 +29,14 @@ const launchBrowser = async () => ({
     return { async goto() {}, async evaluate() {}, async pdf() { return NEW_PDF; } };
   },
   async close() {},
+});
+
+// The repository's own manifest, which these tests must never write to.
+const REAL_INDEX = join(ROOT, 'data', 'pdf-index.tsv');
+const realIndexBefore = existsSync(REAL_INDEX) ? readFileSync(REAL_INDEX, 'utf8') : null;
+after(() => {
+  const now = existsSync(REAL_INDEX) ? readFileSync(REAL_INDEX, 'utf8') : null;
+  assert.equal(now, realIndexBefore, 'the real data/pdf-index.tsv was modified by a test');
 });
 
 test('re-rendering replaces the previous PDF instead of rewriting it in place', async () => {
@@ -48,6 +56,8 @@ test('re-rendering replaces the previous PDF instead of rewriting it in place', 
     assert.equal(readFileSync(previous, 'utf8'), 'previous good pdf');
     assert.deepEqual(readFileSync(outPath), NEW_PDF);
     assert.deepEqual(readdirSync(outDir).filter((name) => name.endsWith('.tmp')), []);
+    // The manifest row lands in THIS workspace, never in the real data/pdf-index.tsv.
+    assert.match(readFileSync(join(workspace, 'data', 'pdf-index.tsv'), 'utf8'), /\toutput\/cv\.pdf\t/);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

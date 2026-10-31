@@ -41,7 +41,7 @@
  */
 
 import { chromium } from 'playwright';
-import { resolve, dirname, relative, sep, isAbsolute, basename } from 'path';
+import { resolve, dirname, relative, sep, isAbsolute, basename, join } from 'path';
 import { readFile } from 'fs/promises';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -1489,11 +1489,17 @@ export function applyManifestRow(existingLines, row) {
  * gitignored: it references gitignored output/ artifacts and is meaningless on
  * another machine.
  */
-async function updatePDFManifest(reportNum, pdfPath, htmlPath, format, kind) {
-  const manifestPath = resolvePdfIndexPath(trackerPath);
-  const toRel = (p) => relative(workspaceRoot, p).split(sep).join('/');
+async function updatePDFManifest(reportNum, pdfPath, htmlPath, format, kind, root = workspaceRoot) {
+  // The manifest belongs to the workspace the PDF was rendered for. It used to
+  // always be this process's own workspace, so a render for another workspace
+  // (renderHtmlToPdf's workspaceRoot option) recorded its row in the wrong
+  // data/pdf-index.tsv.
+  const manifestPath = resolve(root) === resolve(workspaceRoot)
+    ? resolvePdfIndexPath(trackerPath)
+    : process.env.CAREER_OPS_PDF_INDEX || join(root, 'data', 'pdf-index.tsv');
+  const toRel = (p) => relative(root, p).split(sep).join('/');
   const relPDF = toRel(pdfPath);
-  const relHTML = workspaceRelativeManifestPath(htmlPath, workspaceRoot);
+  const relHTML = workspaceRelativeManifestPath(htmlPath, root);
   const date = new Date().toISOString().slice(0, 10);
 
   mkdirSync(dirname(manifestPath), { recursive: true });
@@ -2309,7 +2315,7 @@ async function renderInPage(browser, html, outputPath, opts = {}) {
     console.log(`📦 Size: ${(pdfBuffer.length / 1024).toFixed(1)} KB`);
 
     try {
-      await updatePDFManifest(reportNum, outputPath, inputPath, format, artifactKind);
+      await updatePDFManifest(reportNum, outputPath, inputPath, format, artifactKind, outputRoot);
       console.log(`🔗 Manifest: data/pdf-index.tsv updated${reportNum ? ` (report ${reportNum})` : ' (no --report given)'}`);
     } catch (err) {
       // The PDF itself succeeded — never fail the run over manifest bookkeeping.
