@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { profilePatchError } from "@/lib/profile-patch.mjs";
+import { cleanList, profileFormValues, profilePatchError } from "@/lib/profile-patch.mjs";
 import path from "node:path";
 import * as yaml from "js-yaml";
 import { backupDir, careerOpsRoot } from "@/lib/career-ops";
@@ -25,6 +25,10 @@ type ProfilePatch = {
   compMax?: number;
   currency?: string;
   remote?: string;
+  compFloor?: number;
+  authorizedIn?: string[];
+  needsSponsorship?: boolean;
+  dealbreakers?: string[];
 };
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -52,10 +56,31 @@ function patchToProfile(p: ProfilePatch): Record<string, unknown> {
   if (p.compMin && p.compMax) comp.target_range = `${p.compMin}-${p.compMax}`;
   if (p.currency) comp.currency = p.currency;
   if (p.remote) comp.location_flexibility = p.remote;
+  // The walk-away number the evaluation's dealbreaker gate reads (modes/oferta.md).
+  if (p.compFloor) comp.minimum = p.compFloor;
   if (Object.keys(comp).length) out.compensation = comp;
+  // Work rights the evaluation checks each posting against (Block A).
+  const location: Record<string, unknown> = {};
+  if (p.authorizedIn) location.authorized_in = cleanList(p.authorizedIn);
+  if (typeof p.needsSponsorship === "boolean") location.needs_sponsorship = p.needsSponsorship;
+  if (Object.keys(location).length) out.location = location;
+  // Hard rules: a posting that breaks one is stopped before it's evaluated.
+  if (p.dealbreakers) out.dealbreakers = cleanList(p.dealbreakers);
   // seniority intentionally not written (no canonical home in profile.yml);
   // archetypes/narrative live in modes/_profile.md — this writer never touches them.
   return out;
+}
+
+/** The current profile, as the profile form shows it. */
+export function GET() {
+  const file = getProfilePath(careerOpsRoot());
+  if (!fs.existsSync(file)) return Response.json({ exists: false, ...profileFormValues(null) });
+  try {
+    const parsed = yaml.load(fs.readFileSync(file, "utf8"));
+    return Response.json({ exists: true, ...profileFormValues(isMapping(parsed) ? (parsed as Record<string, unknown>) : null) });
+  } catch {
+    return Response.json({ error: "config/profile.yml isn't valid YAML, so it can't be shown here." }, { status: 409 });
+  }
 }
 
 export async function POST(req: Request) {

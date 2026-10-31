@@ -243,3 +243,22 @@ test("signing out everywhere ends sessions on other devices", async () => {
   assert.equal((await eve.json("/api/account/sessions", { method: "DELETE" })).status, 200);
   assert.equal((await laptop.json("/api/account/me")).body.user, null, "the other device is signed out");
 });
+
+test("a user can set their profile without the assistant, and setup moves on", async () => {
+  const fay = client("10.0.0.11");
+  await signUpAndConfirm(fay, { name: "Fay", email: "fay@e2e.test", password: "fay-password-123" });
+  assert.ok((await fay.json("/api/doctor")).body.missing.includes("config/profile.yml"));
+  const empty = await fay.json("/api/profile");
+  assert.equal(empty.status, 200);
+  assert.equal(empty.body.exists, false);
+
+  const saved = await fay.json("/api/profile", {
+    method: "POST",
+    body: { name: "Fay Example", roles: ["Data Engineer"], compMin: 60000, compMax: 90000, currency: "EUR", remote: "Remote", authorizedIn: ["Germany"], needsSponsorship: false, dealbreakers: ["No on-site roles"] },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const read = (await fay.json("/api/profile")).body;
+  assert.deepEqual([read.name, read.roles, read.compMin, read.compMax, read.authorizedIn, read.dealbreakers], ["Fay Example", ["Data Engineer"], 60000, 90000, ["Germany"], ["No on-site roles"]]);
+  assert.ok(!(await fay.json("/api/doctor")).body.missing.includes("config/profile.yml"), "setup no longer asks for a profile");
+  assert.equal((await fay.request("/cv")).status, 200);
+});
