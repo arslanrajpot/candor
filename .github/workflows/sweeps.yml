@@ -194,6 +194,22 @@ jobs:
         working-directory: candor
         run: node merge-tracker.mjs
 
+      # One email with what the morning found: roles fully evaluated (score and
+      # a link to the report), the triage's strong and possible matches, and
+      # how many postings were scanned or couldn't be read. Quiet on days with
+      # nothing to suggest. Needs the BREVO_API_KEY, CANDOR_MAIL_FROM and
+      # DIGEST_EMAIL_TO repository secrets; without them it logs and skips.
+      - name: Email the morning digest
+        if: always() && steps.pick.outputs.job == 'shortlist'
+        continue-on-error: true
+        working-directory: candor
+        env:
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          CANDOR_MAIL_FROM: ${{ secrets.CANDOR_MAIL_FROM }}
+          DIGEST_EMAIL_TO: ${{ secrets.DIGEST_EMAIL_TO }}
+          CANDOR_PUBLIC_URL: ${{ vars.CANDOR_PUBLIC_URL || 'https://career-ops-dashboard-sp0o.onrender.com' }}
+        run: node scripts/send-morning-digest.mjs
+
       # Weekly pipeline hygiene, piggybacking on the existing Sunday
       # weeklyrollup slot rather than adding a new schedule entry.
       # verify-pipeline.mjs and detect-reposts.mjs are read-only reports.
