@@ -43,11 +43,32 @@ test("today's evaluations, matches and counts are collected from the sweep's fil
 
 test('the email links each report, escapes scraped names, and carries no report contents', () => {
   const email = composeDigest(collectDigest(fixture(), DATE), { baseUrl: 'https://candor.example/' });
-  assert.equal(email.subject, 'Candor: 1 role fully evaluated today');
+  assert.equal(email.subject, 'Candor: 1 role worth applying to today');
+  assert.match(email.text, /Apply to these \(1\)/);
   assert.match(email.text, /Acme Robotics, Data Engineer: 4\.2\/5 — https:\/\/candor\.example\/pipeline\/14/);
+  // The fully evaluated role is not listed a second time with its quick score.
+  assert.doesNotMatch(email.text, /full evaluation pending/);
+  assert.equal(email.text.split('x.test/a').length - 1, 0);
+  assert.match(email.text, /1 new posting found today · 4 quick-scored \(today's and earlier ones still waiting\) · 1 not a fit · 1 couldn't be read/);
+  assert.match(email.text, /Possible matches \(1\)/);
+});
+
+test('a full evaluation below the apply line is listed apart from the ones to apply to', () => {
+  const d = collectDigest(fixture(), DATE);
+  d.evaluated[0].score = 3.3;
+  const email = composeDigest(d);
+  assert.equal(email.subject, 'Candor: 1 role fully evaluated today, none above 4.0');
+  assert.match(email.text, /Evaluated, below the apply line \(1\)/);
+  assert.doesNotMatch(email.text, /Apply to these/);
+});
+
+test('a strong quick score not yet evaluated is shown as pending', () => {
+  const email = composeDigest(collectDigest(fixture({ evaluated: false }), DATE));
+  assert.equal(email.subject, 'Candor: 1 strong match today');
+  assert.match(email.text, /Strong quick scores, full evaluation pending \(1\)/);
+  // Scraped names are escaped in the HTML.
   assert.match(email.html, /Acme &lt;Robotics&gt;/);
   assert.doesNotMatch(email.html, /<Robotics>/);
-  assert.match(email.text, /1 new posting scanned · 1 not a fit · 1 couldn't be read/);
 });
 
 test('no email on a day with nothing worth applying to, unless asked for', () => {

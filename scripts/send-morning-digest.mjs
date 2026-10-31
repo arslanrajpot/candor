@@ -101,50 +101,62 @@ export function emailWhenEmpty(root) {
   }
 }
 
+/** The score a full evaluation must reach to be worth applying to (web: APPLY_LINE). */
+export const APPLY_LINE = 4.0;
+
 /** Subject, plain text and HTML for the day, or null when there's nothing to say. */
 export function composeDigest(d, { baseUrl = '', whenEmpty = false } = {}) {
-  const strong = d.evaluated.length + d.triage.PASS.length;
-  const hasNews = strong + d.triage.MARGINAL.length > 0;
+  // Each role appears once, with its best information: a role that was fully
+  // evaluated shows only its final score, not its quick score as well.
+  const evaluatedUrls = new Set(d.evaluated.map((r) => r.url));
+  const apply = d.evaluated.filter((r) => r.score !== null && r.score >= APPLY_LINE);
+  const below = d.evaluated.filter((r) => !(r.score !== null && r.score >= APPLY_LINE));
+  const pending = d.triage.PASS.filter((r) => !evaluatedUrls.has(r.url));
+  const possible = d.triage.MARGINAL.filter((r) => !evaluatedUrls.has(r.url));
+  const hasNews = d.evaluated.length + pending.length + possible.length > 0;
   if (!hasNews && !whenEmpty) return null;
   const site = String(baseUrl).replace(/\/+$/, '');
   const reportLink = (n) => (site ? `${site}/pipeline/${Number(n)}` : '');
   const role = (r) => [r.company, r.title].filter(Boolean).join(', ') || r.url;
   const score = (s) => (s === null ? '' : `${s.toFixed(1)}/5`);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-  const subject = d.evaluated.length
-    ? `Candor: ${d.evaluated.length} role${d.evaluated.length === 1 ? '' : 's'} fully evaluated today`
-    : d.triage.PASS.length
-      ? `Candor: ${d.triage.PASS.length} strong match${d.triage.PASS.length === 1 ? '' : 'es'} today`
-      : d.triage.MARGINAL.length
-        ? `Candor: ${d.triage.MARGINAL.length} possible match${d.triage.MARGINAL.length === 1 ? '' : 'es'} today`
-        : 'Candor: nothing new worth applying to today';
+  const subject = apply.length
+    ? `Candor: ${plural(apply.length, 'role')} worth applying to today`
+    : d.evaluated.length
+      ? `Candor: ${plural(d.evaluated.length, 'role')} fully evaluated today, none above ${APPLY_LINE.toFixed(1)}`
+      : pending.length
+        ? `Candor: ${plural(pending.length, 'strong match', 'strong matches')} today`
+        : possible.length
+          ? `Candor: ${plural(possible.length, 'possible match', 'possible matches')} today`
+          : 'Candor: nothing new worth applying to today';
 
-  const footer = `${d.scanned} new posting${d.scanned === 1 ? '' : 's'} scanned · ${d.triage.FAIL} not a fit · ${d.unread} couldn't be read`;
+  const checked = d.triage.PASS.length + d.triage.MARGINAL.length + d.triage.FAIL + d.triage.SKIP;
+  const footer = [
+    `${plural(d.scanned, 'new posting')} found today`,
+    `${checked} quick-scored (today's and earlier ones still waiting)`,
+    `${d.triage.FAIL} not a fit`,
+    `${d.unread} couldn't be read`,
+  ].join(' · ');
   const text = [];
   const html = [`<div style="font-family:system-ui,sans-serif;max-width:560px;color:#111">`];
-  const section = (heading, rows, line, htmlLine) => {
+  const section = (heading, note, rows, line, htmlLine) => {
     if (!rows.length) return;
-    text.push(`${heading}`, ...rows.map(line), '');
-    html.push(`<h3 style="margin:18px 0 6px">${esc(heading)}</h3><ul style="padding-left:18px;margin:0">`, ...rows.map(htmlLine), '</ul>');
+    text.push(`${heading} (${rows.length})`, note, ...rows.map(line), '');
+    html.push(
+      `<h3 style="margin:18px 0 2px">${esc(heading)} (${rows.length})</h3><p style="margin:0 0 6px;color:#666;font-size:13px">${esc(note)}</p><ul style="padding-left:18px;margin:0">`,
+      ...rows.map(htmlLine),
+      '</ul>',
+    );
   };
-  section(
-    'Fully evaluated',
-    d.evaluated,
-    (r) => `- ${role(r)}: ${score(r.score)}${reportLink(r.reportNum) ? ` — ${reportLink(r.reportNum)}` : ''}`,
-    (r) => `<li><strong>${esc(role(r))}</strong>: ${esc(score(r.score))}${reportLink(r.reportNum) ? ` · <a href="${esc(reportLink(r.reportNum))}">report</a>` : ''}</li>`,
-  );
-  section(
-    'Strong matches (quick score)',
-    d.triage.PASS,
-    (r) => `- ${role(r)}: ${score(r.score)} — ${r.url}`,
-    (r) => `<li>${esc(role(r))}: ${esc(score(r.score))} · <a href="${esc(r.url)}">posting</a></li>`,
-  );
-  section(
-    'Possible matches',
-    d.triage.MARGINAL,
-    (r) => `- ${role(r)}: ${score(r.score)} — ${r.url}`,
-    (r) => `<li>${esc(role(r))}: ${esc(score(r.score))} · <a href="${esc(r.url)}">posting</a></li>`,
-  );
+  const reportText = (r) => `- ${role(r)}: ${score(r.score)}${reportLink(r.reportNum) ? ` — ${reportLink(r.reportNum)}` : ''}`;
+  const reportHtml = (r) => `<li><strong>${esc(role(r))}</strong>: ${esc(score(r.score))}${reportLink(r.reportNum) ? ` · <a href="${esc(reportLink(r.reportNum))}">report</a>` : ''}</li>`;
+  const postingText = (r) => `- ${role(r)}: ${score(r.score)} — ${r.url}`;
+  const postingHtml = (r) => `<li>${esc(role(r))}: ${esc(score(r.score))} · <a href="${esc(r.url)}">posting</a></li>`;
+  section('Apply to these', `Fully evaluated and at or above the apply line (${APPLY_LINE.toFixed(1)}/5). Read the report, then apply.`, apply, reportText, reportHtml);
+  section('Evaluated, below the apply line', 'The full evaluation found real gaps. The report says which.', below, reportText, reportHtml);
+  section('Strong quick scores, full evaluation pending', 'Passed the quick check; queued for a full evaluation on a later run. Or evaluate one now from the dashboard.', pending, postingText, postingHtml);
+  section('Possible matches', 'A quick score just under the bar; not evaluated automatically. Evaluate one yourself if it interests you.', possible, postingText, postingHtml);
   if (!hasNews) {
     text.push('Nothing today scored well enough to suggest applying.', '');
     html.push('<p>Nothing today scored well enough to suggest applying.</p>');
