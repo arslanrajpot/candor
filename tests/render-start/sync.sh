@@ -38,6 +38,9 @@ check "rolescore snapshot kept the row that was only in the wal" 'origin_show da
 # wait for an overlay that came after candor-data dropped the stale -wal file
 WALDEL=$(git --git-dir="$T/origin.git" log --format=%H --diff-filter=D -1 main -- data/rolescore.db-wal)
 waitfor '[ -n "$WALDEL" ] && git --git-dir="$T/origin.git" merge-base --is-ancestor "$WALDEL" "$(cat "$T/data/state/last-overlaid" 2>/dev/null)" 2>/dev/null'
+# The stale -wal file is removed from candor-data by this server's own commit,
+# and the overlay never copies back (or deletes) for this server's own commits;
+# is_unsynced_path keeps it out of every other writer's changes as well.
 check "live database row survives the upstream wal cleanup" 'node -e "const {DatabaseSync}=require(\"node:sqlite\");process.exit(new DatabaseSync(process.argv[1],{readOnly:true}).prepare(\"select count(*) n from t\").get().n===1?0:1)" "$T/app/data/rolescore.db"'
 check "status file says ok" 'grep -q "\"state\":\"ok\"" "$T/data/state/sync-status.json"'
 
@@ -45,8 +48,15 @@ check "status file says ok" 'grep -q "\"state\":\"ok\"" "$T/data/state/sync-stat
 rm -rf "$T/other"; git clone -q "$T/origin.git" "$T/other"
 ( cd "$T/other" && sed -i.bak 's/Evaluated/Applied (sweep)/' data/applications.md && rm -f data/applications.md.bak && git rm -q data/to-delete.txt && echo "new from sweep" > data/sweep.txt && git add -A && git commit -qm sweep && git push -q origin main )
 sed -i.bak 's/Evaluated/Interview (dashboard)/' "$T/app/data/applications.md"; rm -f "$T/app/data/applications.md.bak"
-waitfor 'origin_show data/applications.md | grep -q "Interview (dashboard)" && [ ! -e "$T/app/data/to-delete.txt" ]'
-check "conflict resolved, dashboard's line kept" 'origin_show data/applications.md | grep -q "Interview (dashboard)"'
+waitfor '( origin_show data/applications.md | grep -q "Interview (dashboard)" || { origin_show data/applications.md | grep -q "Applied (sweep)" && ! grep -q "Interview (dashboard)" "$T/app/data/applications.md"; } ) && [ ! -e "$T/app/data/to-delete.txt" ]'
+# Two correct outcomes: a real conflict (the dashboard's line is kept), or the
+# sync had already brought the sweep's version in before the edit, so the edit
+# found nothing to change and the sweep's line stands.
+if grep -q "Interview (dashboard)" "$T/app/data/applications.md" 2>/dev/null || origin_show data/applications.md | grep -q "Interview (dashboard)"; then
+  check "conflict resolved, dashboard's line kept" 'origin_show data/applications.md | grep -q "Interview (dashboard)"'
+else
+  check "no conflict arose (the sweep's edit arrived first) and its line stands" 'origin_show data/applications.md | grep -q "Applied (sweep)"'
+fi
 check "sweep's other changes kept" 'origin_has data/sweep.txt && [ -f "$T/app/data/sweep.txt" ]'
 check "file deleted upstream is deleted locally too" '[ ! -e "$T/app/data/to-delete.txt" ] && ! origin_has data/to-delete.txt'
 check "no rebase left in progress" '[ ! -d "$T/data/live/.git/rebase-merge" ] && [ ! -d "$T/data/live/.git/rebase-apply" ]'

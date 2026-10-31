@@ -32,7 +32,13 @@ function runScenario(script) {
     child.on('close', (status, signal) => {
       clearTimeout(timer);
       spawnSync('pkill', ['-f', join(work, 'bin', 'server.mjs')]);
-      rmSync(work, { recursive: true, force: true });
+      // A stand-in server may still be writing as it stops: retry, and never
+      // let cleanup decide the test.
+      try {
+        rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {
+        /* the OS temp folder is cleaned eventually */
+      }
       resolve({ status, signal, out });
     });
   });

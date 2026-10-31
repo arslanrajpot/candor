@@ -79,7 +79,7 @@ rsync_opts_for() {
   esac
 }
 
-# The same set as a path test, for the deletions apply_upstream_deletions makes:
+# The same set as a path test, for the files overlay_onto_app copies or deletes:
 # a file the sync never copies is never deleted by it either (deleting a live
 # -wal file would lose whatever the database hadn't checkpointed yet).
 is_unsynced_path() {
@@ -249,37 +249,62 @@ clone_or_pull_data() {
   rebase_onto_remote
 }
 
-# Files candor-data deleted since the last overlay (a pruned cache, a released
-# report-number sentinel) are deleted here too; rsync alone only adds and
-# replaces, so they used to come back with the next push.
-apply_upstream_deletions() {
-  local from to path p
-  to=$(git -C "$DATA_DIR" rev-parse --verify --quiet origin/main) || return 0
-  from=$(cat "$LAST_OVERLAID" 2>/dev/null)
-  if [ -n "$from" ] && [ "$from" != "$to" ] && git -C "$DATA_DIR" cat-file -e "$from^{commit}" 2>/dev/null; then
-    while IFS= read -r path; do
-      [ -n "$path" ] || continue
-      is_unsynced_path "$path" && continue
-      for p in "${DATA_PATHS[@]}"; do
-        if [ "$path" = "$p" ] || [ "${path#"$p"/}" != "$path" ]; then
-          [ -e "$DATA_DIR/$path" ] || rm -f "$REPO/$path"
-          break
-        fi
-      done
-    done < <(git -C "$DATA_DIR" diff --name-only --diff-filter=D "$from" "$to" 2>/dev/null)
-  fi
-  echo "$to" > "$LAST_OVERLAID"
+# Whether a candor-data path is one this sync carries (inside DATA_PATHS, and
+# not one of the never-synced files).
+is_synced_path() {
+  local path="$1" p
+  is_unsynced_path "$path" && return 1
+  for p in "${DATA_PATHS[@]}"; do
+    if [ "$path" = "$p" ] || [ "${path#"$p"/}" != "$path" ]; then return 0; fi
+  done
+  return 1
 }
 
+# Files other writers (a sweep, a second machine) changed in candor-data since
+# commit $1: every commit after it except this server's own "Dashboard edit"
+# commits. Includes deletions. One path per line.
+changed_by_others() {
+  local from="$1" commit
+  for commit in $(git -C "$DATA_DIR" rev-list --reverse "$from..HEAD" 2>/dev/null); do
+    case "$(git -C "$DATA_DIR" log -1 --format=%s "$commit")" in
+      "Dashboard edit "*) continue ;;
+    esac
+    git -C "$DATA_DIR" diff-tree --no-commit-id --name-only --no-renames -r "$commit"
+  done | sort -u
+}
+
+# Copy candor-data onto the running app.
+#
+# The first time, everything is copied. After that, only the files OTHER
+# writers changed since the last overlay (changed_by_others). Copying the whole
+# tree back used to overwrite any edit the app made in the seconds between its
+# push and this overlay with candor-data's older copy, and the next push then
+# made the loss permanent. Files other writers deleted are deleted here too.
 overlay_onto_app() {
-  apply_upstream_deletions
-  for p in "${DATA_PATHS[@]}"; do
-    if [ -e "$DATA_DIR/$p" ]; then
-      mkdir -p "$REPO/$(dirname "$p")"
-      # shellcheck disable=SC2046
-      rsync -a $(rsync_opts_for "$p") "$DATA_DIR/$p" "$REPO/$(dirname "$p")/"
-    fi
-  done
+  local from to path
+  to=$(git -C "$DATA_DIR" rev-parse --verify --quiet HEAD) || return 0
+  from=$(cat "$LAST_OVERLAID" 2>/dev/null)
+  if [ -n "$from" ] && git -C "$DATA_DIR" merge-base --is-ancestor "$from" "$to" 2>/dev/null; then
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      is_synced_path "$path" || continue
+      if [ -e "$DATA_DIR/$path" ]; then
+        mkdir -p "$REPO/$(dirname "$path")"
+        cp -p "$DATA_DIR/$path" "$REPO/$path"
+      else
+        rm -f "$REPO/$path"
+      fi
+    done < <(changed_by_others "$from")
+  else
+    for p in "${DATA_PATHS[@]}"; do
+      if [ -e "$DATA_DIR/$p" ]; then
+        mkdir -p "$REPO/$(dirname "$p")"
+        # shellcheck disable=SC2046
+        rsync -a $(rsync_opts_for "$p") "$DATA_DIR/$p" "$REPO/$(dirname "$p")/"
+      fi
+    done
+  fi
+  echo "$to" > "$LAST_OVERLAID"
   lock_down_permissions
 }
 

@@ -46,9 +46,18 @@ check "status file says ok" 'grep -q "\"state\":\"ok\"" "$T/data/state/sync-stat
 rm -rf "$T/other"; git clone -q "$T/origin.git" "$T/other"
 ( cd "$T/other" && git rm -q data/applications.md && git commit -qm "sweep deletes tracker" && git push -q origin main )
 echo "| 2 | Beta | Applied |" >> "$T/app/data/applications.md"
-waitfor 'git --git-dir="$T/origin.git" for-each-ref refs/heads/rescue | grep -q rescue'
-check "dashboard edit saved to a rescue branch" 'git --git-dir="$T/origin.git" for-each-ref --format="%(refname)" refs/heads/rescue | grep -q rescue/render- && git --git-dir="$T/origin.git" show "$(git --git-dir="$T/origin.git" for-each-ref --format="%(refname)" refs/heads/rescue | head -1):data/applications.md" | grep -q Beta'
-check "status keeps the conflict after later successes" 'grep -q "\"lastError\":\"conflict: edits saved to branch rescue/render-" "$T/data/state/sync-status.json" && grep -q "\"state\":\"ok\"" "$T/data/state/sync-status.json"'
+# Two correct outcomes, depending on whether the sync pulled the deletion before
+# the edit landed: an unresolvable conflict saved to a rescue branch, or (the
+# deletion already applied) the edit simply saved as the tracker's new content.
+rescue_ref() { git --git-dir="$T/origin.git" for-each-ref --format="%(refname)" refs/heads/rescue | head -1; }
+waitfor '[ -n "$(rescue_ref)" ] || origin_show data/applications.md | grep -q Beta'
+if [ -n "$(rescue_ref)" ]; then
+  check "dashboard edit saved to a rescue branch" 'git --git-dir="$T/origin.git" show "$(rescue_ref):data/applications.md" | grep -q Beta'
+  waitfor 'grep -q "\"lastError\":\"conflict: edits saved to branch rescue/render-" "$T/data/state/sync-status.json" && grep -q "\"state\":\"ok\"" "$T/data/state/sync-status.json"'
+  check "status keeps the conflict after later successes" 'grep -q "\"lastError\":\"conflict: edits saved to branch rescue/render-" "$T/data/state/sync-status.json" && grep -q "\"state\":\"ok\"" "$T/data/state/sync-status.json"'
+else
+  check "no conflict arose (the deletion was already applied); the edit was saved" 'origin_show data/applications.md | grep -q Beta'
+fi
 # syncing keeps working afterwards
 echo "after rescue" >> "$T/app/cv.md"
 waitfor 'origin_show cv.md | grep -q "after rescue"'
