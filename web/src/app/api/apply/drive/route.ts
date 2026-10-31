@@ -1,4 +1,4 @@
-import { getSession, finalizeDrivenSession, extractCurrent, isApplicationFormFn, handoffSession } from "@/lib/apply/session";
+import { getSession, finalizeDrivenSession, extractCurrent, isApplicationFormFn, handoffSession, isScreenless } from "@/lib/apply/session";
 import { driveSession } from "@/lib/apply/drive";
 import { classifyEmpty } from "@/lib/apply/diagnose";
 import { resolveCliOrFallback } from "@/lib/clis";
@@ -20,6 +20,11 @@ export async function POST(req: Request) {
   const cliId = (body.cliId && resolveCliOrFallback(body.cliId)?.spec.id) || body.cliId || "";
   const s = sessionId ? getSession(sessionId) : undefined;
   if (!s) return Response.json({ error: "apply session not found (it may have expired)" }, { status: 404 });
+  // Reaching the form works anywhere; filling it is only useful where the user
+  // can then see and submit that browser window (see isScreenless).
+  if (goal === "full" && isScreenless()) {
+    return Response.json({ error: "Filling the real form only works when Candor runs on your own computer. Open the form in your browser and paste the answers instead." }, { status: 409 });
+  }
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({

@@ -138,11 +138,32 @@ declare global {
 }
 const SESSIONS: Map<string, Session> = (globalThis.__coApplySessions ??= new Map());
 
+/**
+ * True when this server has no screen to show a browser window on: a hosted
+ * Linux deploy (Render, a container) with no X/Wayland display. There a headed
+ * launch always fails, and a hand-off is impossible anyway — the window would
+ * open on the server, not in front of the user. So the form is read headless
+ * and the user submits it in their own browser with the drafted answers.
+ */
+export function isScreenless(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY;
+}
+
 async function headedBrowser(): Promise<Browser> {
   const b = globalThis.__coHeadedBrowser;
   if (b && b.isConnected()) return b;
   const { HEADED_APPLY_LAUNCH, BUNDLED_HEADED_LAUNCH } = await applyLaunch();
   let nb: Browser;
+  if (isScreenless()) {
+    try {
+      // Bundled Chromium (the one PDF rendering already uses), headless, no window args.
+      nb = await chromium.launch({ headless: true });
+    } catch (e) {
+      throw new Error(`Could not start the browser that reads the form: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`.slice(0, 200));
+    }
+    globalThis.__coHeadedBrowser = nb;
+    return nb;
+  }
   try {
     nb = await chromium.launch(HEADED_APPLY_LAUNCH);
   } catch {
@@ -186,7 +207,7 @@ async function nudgeScroll(page: Page): Promise<void> {
   await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
 }
 
-export async function openSession(url: string, cliId?: string, forceAgent?: boolean, noApplyBtn?: boolean): Promise<{ id: string; title: string; fields: ApplyField[]; shots: string[]; issues: ApplyIssue[]; needsDrive?: boolean }> {
+export async function openSession(url: string, cliId?: string, forceAgent?: boolean, noApplyBtn?: boolean): Promise<{ id: string; title: string; fields: ApplyField[]; shots: string[]; issues: ApplyIssue[]; needsDrive?: boolean; remote?: boolean }> {
   // Refuse before launching any navigation, so an obviously-internal target
   // never reaches Playwright at all.
   await assertSafeApplyUrl(url);
@@ -295,7 +316,7 @@ export async function openSession(url: string, cliId?: string, forceAgent?: bool
       const id = `apply-${crypto.randomUUID()}`;
       const title = form.title || (await page.title().catch(() => "")) || "Application";
       SESSIONS.set(id, { id, url, title, fields: [], context, page, frame, createdAt: Date.now(), formShot: shots[shots.length - 1] });
-      return { id, title, fields: [], shots, issues: [], needsDrive: true };
+      return { id, title, fields: [], shots, issues: [], needsDrive: true, remote: isScreenless() };
     }
     return abort(why.message);
   }
@@ -321,7 +342,7 @@ export async function openSession(url: string, cliId?: string, forceAgent?: bool
 
   const id = `apply-${crypto.randomUUID()}`;
   SESSIONS.set(id, { id, url, title: form.title, fields: form.fields, context, page, frame, createdAt: Date.now(), formShot: shots[shots.length - 1] });
-  return { id, title: form.title, fields: form.fields, shots, issues };
+  return { id, title: form.title, fields: form.fields, shots, issues, remote: isScreenless() };
 }
 
 export function getSession(id: string): Session | undefined {

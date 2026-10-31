@@ -2,7 +2,7 @@
 
 
 import { BRAND } from "@/lib/brand";
-import { Loader2, Wand2, Asterisk, Paperclip, Sparkles, ArrowUpRight, ShieldCheck, RotateCcw, FileCheck2, AlertTriangle, Terminal, Check, ScanLine, PenLine, CheckCircle2, Info, ExternalLink, MousePointerClick, ArrowLeft, ClipboardCheck } from "lucide-react";
+import { Loader2, Wand2, Asterisk, Paperclip, Sparkles, ArrowUpRight, ShieldCheck, RotateCcw, FileCheck2, AlertTriangle, Terminal, Check, ScanLine, PenLine, CheckCircle2, Info, ExternalLink, MousePointerClick, ArrowLeft, ClipboardCheck, Copy } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { ApplyIssue, DriveStep } from "@/lib/apply/issue";
 import { useApply } from "@/components/apply/apply-provider";
@@ -180,10 +180,12 @@ export function ApplyView() {
                   drafting={prefilling}
                   onChange={(v) => a.setAnswer(f.id, v)}
                 />
+                {a.remote && (a.answers[f.id] ?? "").trim() && <CopyButton text={a.answers[f.id]} label="Copy answer" small />}
               </div>
             ))}
           </div>
 
+          {a.remote ? <RemoteHandoff /> : (
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button
               onClick={a.fill}
@@ -205,6 +207,7 @@ export function ApplyView() {
               <ShieldCheck className="size-3.5 text-emerald-500" /> Never submits — you click Submit yourself.
             </p>
           </div>
+          )}
 
           {/* agent filling the form live (full-agent escalation) */}
           {filling && a.driveSteps.length > 0 && <div className="mt-6"><DrivePanel steps={a.driveSteps} filling /></div>}
@@ -241,6 +244,70 @@ export function ApplyView() {
 
       {/* the way out: back out of the form, or record that you sent it */}
       <ApplyExitBar />
+    </div>
+  );
+}
+
+// ── Hosted server: no window to hand over, so the user pastes the answers ──
+function answersAsText(fields: ApplyField[], answers: Record<string, string>): string {
+  return fields
+    .filter((f) => (answers[f.id] ?? "").trim())
+    .map((f) => `${f.label || "Untitled field"}\n${answers[f.id].trim()}`)
+    .join("\n\n");
+}
+
+function CopyButton({ text, label, small }: { text: string; label: string; small?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked: the text is still on screen to select */
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full border border-border font-medium text-muted transition-colors hover:border-brand/40 hover:text-brand",
+        small ? "mt-1.5 px-2.5 py-1 text-xs" : "px-4 py-2.5 text-sm",
+      )}
+    >
+      {copied ? <Check className={small ? "size-3" : "size-4"} /> : <Copy className={small ? "size-3" : "size-4"} />}
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+
+function RemoteHandoff() {
+  const a = useApply();
+  const all = answersAsText(a.fields, a.answers);
+  return (
+    <div className="mt-5 space-y-3">
+      <p className="flex items-start gap-1.5 text-sm text-muted">
+        <Info className="mt-0.5 size-4 shrink-0 text-brand" />
+        <span>
+          {BRAND.name} read this form on its server, so it can&apos;t put a filled form on your screen. Open the form in your browser and paste each answer
+          {a.fields.some((f) => f.type === "file") ? ", then attach your CV PDF yourself" : ""}.
+        </span>
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <a
+          href={a.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-medium text-brand-foreground shadow-lg shadow-brand/25 transition-all hover:bg-brand-200 hover:shadow-brand/40"
+        >
+          <ExternalLink className="size-4" /> Open the real form
+        </a>
+        {all && <CopyButton text={all} label="Copy all answers" />}
+        <p className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <ShieldCheck className="size-3.5 text-emerald-500" /> You submit it yourself.
+        </p>
+      </div>
     </div>
   );
 }

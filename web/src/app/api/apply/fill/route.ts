@@ -1,4 +1,4 @@
-import { fillSession, handoffSession, getSession } from "@/lib/apply/session";
+import { fillSession, handoffSession, getSession, isScreenless } from "@/lib/apply/session";
 import { resolveSessionCv } from "@/lib/apply/cv";
 import type { ApplyField } from "@/lib/apply/extract";
 import { readJsonObject } from "@/lib/json-body";
@@ -15,6 +15,11 @@ export async function POST(req: Request) {
   if (!body) return Response.json({ error: "bad json" }, { status: 400 });
   const { sessionId, answers = {}, fields = [], handoff, company, application } = body;
   if (!sessionId) return Response.json({ error: "sessionId required" }, { status: 400 });
+  // On a hosted server the filled form would sit in a browser on the server,
+  // where nobody can review or submit it. The page offers copy-and-paste there.
+  if (isScreenless()) {
+    return Response.json({ error: "Filling the real form only works when Candor runs on your own computer. Open the form in your browser and paste the answers instead." }, { status: 409 });
+  }
   if (company !== undefined && typeof company !== "string") {
     return Response.json({ error: "company must be a string" }, { status: 400 });
   }
