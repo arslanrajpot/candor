@@ -90,6 +90,14 @@ export function TriageRow({
           {job.location && <span className="truncate">{job.location}</span>}
           {source && <span className="rounded bg-surface-hover px-1 py-px font-medium text-muted">{ATS_LABEL[source]}</span>}
           {ago && <span>{ago}</span>}
+          {job.presence && (
+            <span
+              title="No longer listed on the company's own job board in recent scans. Check the posting before spending on an evaluation."
+              className="rounded bg-amber-500/15 px-1 py-px font-medium text-amber-700 dark:text-amber-300"
+            >
+              {job.presence === "closed" ? "Gone from its board" : "Likely closed"}
+            </span>
+          )}
           {/* 🔴 CRUDA: honest "not scored" — no fabricated match%. */}
           {!evaluated && <span className="italic text-muted">not scored</span>}
         </p>

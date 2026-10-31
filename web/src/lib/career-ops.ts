@@ -27,6 +27,7 @@ import { NOTES_START, NOTES_END, profilePath as profileMemoryPath, readProfileMe
 import { normalizeMemoryFact } from "@/lib/memory-fact.mjs";
 import { currentTenant } from "@/lib/accounts/tenant.mjs";
 import { withoutSecrets } from "@/lib/accounts/secret-env.mjs";
+import { presenceByUrl } from "@/lib/posting-presence.mjs";
 
 /**
  * Resolve the career-ops "home" — the directory holding the user's sibling
@@ -140,7 +141,17 @@ function read(rel: string): string | null {
   }
 }
 
-export type InboxJob = { url: string; company: string; role: string; location?: string; compensation?: string; done: boolean; postedAt?: string };
+export type InboxJob = {
+  url: string;
+  company: string;
+  role: string;
+  location?: string;
+  compensation?: string;
+  done: boolean;
+  postedAt?: string;
+  /** Missing from its own board on recent scans (data/posting-status.json). */
+  presence?: "likely-closed" | "closed";
+};
 
 /** Parse data/pipeline.md. The row grammar and its labeled-segment handling
  *  live in pipeline-table.mjs — see there for the column rules (#1015, #1017). */
@@ -426,12 +437,16 @@ export type PipelineSummary = {
 export function pipelineSummary(): PipelineSummary {
   const root = careerOpsRoot();
   const scanDates = readScanDates();
+  const presenceStatus = presenceByUrl(read("data/posting-status.json"));
   return {
     root,
     rootExists: fs.existsSync(root),
     // join the freshness date (first_seen) onto each raw posting — the inbox's
     // triage view orders/faceted-filters on it entirely client-side.
-    inbox: readInbox().map((j) => ({ ...j, postedAt: j.postedAt ?? scanDates.get(j.url) })),
+    inbox: readInbox().map((j) => {
+      const presence = presenceStatus.get(j.url);
+      return { ...j, postedAt: j.postedAt ?? scanDates.get(j.url), ...(presence ? { presence } : {}) };
+    }),
     applications: readApplications(),
   };
 }

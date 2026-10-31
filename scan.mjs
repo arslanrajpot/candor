@@ -66,7 +66,8 @@ import { fingerprintText, findCrossListings } from './fingerprint-core.mjs';
 import { computeListingFingerprint } from './listing-fingerprint.mjs';
 import { resolveColumns, parseTrackerRow, normalizeTextKey, extractReqNumber, REQ_NUMBER_RE } from './tracker-parse.mjs';
 import { workdayDedupKey, stripWorkdayRepostSuffix, isWorkdayJobUrl } from './providers/workday.mjs';
-import { normalizeCompany, appendLedgerRows } from './tracker-utils.mjs';
+import { normalizeCompany, appendLedgerRows, writeFileAtomic } from './tracker-utils.mjs';
+import { FULL_LISTING_PROVIDERS, parsePresence, prunePresence, recordBoardFetch } from './lib/posting-presence.mjs';
 import { normalizeCompanyName } from './invite-match.mjs';
 import { withPipelineLock } from './pipeline-lock.mjs';
 import { compileKeyword, compilePositiveKeyword, compileContentKeyword, buildTitleFilter, foldTitle } from './title-keywords.mjs';
@@ -118,6 +119,8 @@ const PROFILE_PATH = hasProfileOverride() ? getProfilePath() : getProfilePath(DA
 // anchored one (#3510). One resolution, imported, cannot drift.
 export const SCAN_HISTORY_PATH = process.env.CAREER_OPS_SCAN_HISTORY || path.join(DATA_ROOT, 'data/scan-history.tsv');
 export const PIPELINE_PATH = process.env.CAREER_OPS_PIPELINE || path.join(DATA_ROOT, 'data/pipeline.md');
+// Which inbox postings are still listed on their own board (lib/posting-presence.mjs).
+export const POSTING_STATUS_PATH = path.join(DATA_ROOT, 'data/posting-status.json');
 
 export const APPLICATIONS_PATH = resolveTrackerPath(DATA_ROOT);
 const PROVIDERS_DIR = path.resolve(CODE_ROOT, 'providers');
@@ -3356,6 +3359,29 @@ Paste job URLs below as \`- [ ] {url}\` then run \`/career-ops pipeline\`.
 // read-modify-write and silently drop each other's offers.
 // Same seam as loadSeenUrls above: the default is the CAREER_OPS_ROOT-anchored
 // module constant; a caller with its own lane (or a fixture) passes the path.
+/**
+ * Record which inbox postings each fully fetched board still lists, so the
+ * inbox can mark the ones that disappeared as likely closed. Only boards from a
+ * provider that returns its whole listing in one response are passed in (see
+ * FULL_LISTING_PROVIDERS); held under the pipeline lock, written atomically.
+ * @param {Array<{board: string, listed: string[]}>} listings
+ */
+export async function recordPostingPresence(listings, { pipelinePath = PIPELINE_PATH, statusPath = POSTING_STATUS_PATH, today = localToday() } = {}) {
+  if (!listings.length) return;
+  await withPipelineLock(pipelinePath, async () => {
+    const tracked = new Set(
+      readIfExists(pipelinePath).split('\n')
+        .filter((line) => /^\s*- \[ \]/.test(line))
+        .map((line) => extractPipelineUrl(line))
+        .filter(Boolean),
+    );
+    const state = parsePresence(readIfExists(statusPath));
+    for (const listing of listings) recordBoardFetch(state, { ...listing, tracked, today });
+    prunePresence(state, { tracked, today });
+    writeFileAtomic(statusPath, `${JSON.stringify(state)}\n`);
+  });
+}
+
 export async function appendToPipeline(offers, { pipelinePath = PIPELINE_PATH } = {}) {
   if (offers.length === 0) return;
 
@@ -4340,6 +4366,8 @@ async function main() {
     });
   }
 
+  // Complete board listings seen this run, for posting presence (see recordPostingPresence).
+  const boardListings = [];
   const tasks = targets.map(company => async () => {
     let provider = company._provider;
     const observation = { requests: 0, successfulResponses: 0, lastStatus: null };
@@ -4401,6 +4429,12 @@ async function main() {
         throw new Error(`${provider.id}: fetch() did not return an array`);
       }
       totalFound += jobs.length;
+      if (FULL_LISTING_PROVIDERS.has(provider.id) && company.aggregator !== true && !company._isBoard && jobs.length > 0) {
+        boardListings.push({
+          board: `${provider.id}:${company.name}`,
+          listed: jobs.map((job) => job?.url).filter((url) => typeof url === 'string'),
+        });
+      }
       if (!company._isBoard && jobs.length === 0) {
         if (emptyTargetStatus(observation) === 'empty') emptyTargets.push(company.name);
         else unverifiedZeroTargets.push(company.name);
@@ -4617,6 +4651,14 @@ async function main() {
   });
 
   await parallelFetch(tasks, CONCURRENCY, progressTicker(tasks.length));
+  if (!dryRun) {
+    try {
+      await recordPostingPresence(boardListings);
+    } catch (err) {
+      // Bookkeeping only: never fail a scan over it.
+      console.error(`⚠️  Could not update posting presence: ${err.message}`);
+    }
+  }
 
   // 5.5. Optional liveness verification — drop expired and guard-rejected postings
   let verifiedOffers = newOffers;

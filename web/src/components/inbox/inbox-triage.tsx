@@ -45,6 +45,7 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
   // persisted triage state + ephemeral selection/undo
   const [shortlist, setShortlist] = useState<ShortItem[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
+  const [showClosed, setShowClosed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [undo, setUndo] = useState<UndoNotice | null>(null);
   const [writeError, setWriteError] = useState("");
@@ -137,10 +138,14 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
     return SENIORITY_ORDER.filter((s) => set.has(s));
   }, [enriched, hidden]);
 
+  // Postings gone from their own board for several scans stay out of the way
+  // (never deleted): one click shows them again.
+  const closedCount = useMemo(() => enriched.filter((e) => e.job.presence === "closed" && !hidden.includes(e.job.url)).length, [enriched, hidden]);
   const filtered = useMemo(
     () =>
       enriched.filter((e) => {
         if (hidden.includes(e.job.url)) return false;
+        if (e.job.presence === "closed" && !showClosed) return false;
         if (within != null && (e.age == null || e.age > within)) return false;
         if (sources.size && (!e.source || !sources.has(e.source))) return false;
         if (seniorities.size && (!e.seniority || !seniorities.has(e.seniority))) return false;
@@ -148,7 +153,7 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
         if (kw.trim() && !`${e.job.company} ${e.job.role}`.toLowerCase().includes(kw.trim().toLowerCase())) return false;
         return true;
       }),
-    [enriched, hidden, within, sources, seniorities, locQ, kw],
+    [enriched, hidden, within, sources, seniorities, locQ, kw, showClosed],
   );
 
   // 🔴 SINGLE ORDER PLUG POINT — freshness only (newest first_seen first; unknown last).
@@ -276,11 +281,18 @@ export function InboxTriage({ inbox }: { inbox: InboxJob[] }) {
         <p className="text-sm font-medium text-foreground">
           {capped ? "Fresh — worth a look" : anyFacet ? `${filtered.length} match${filtered.length === 1 ? "" : "es"}` : "All roles"}
         </p>
-        {hiddenCount > 0 && (
-          <button type="button" onClick={() => void restoreHidden()} disabled={restoring} aria-busy={restoring} className="text-xs text-faint transition-colors hover:text-foreground disabled:opacity-50 max-sm:min-h-[44px]">
-            {hiddenCount} hidden · {restoring ? "restoring…" : "restore"}
-          </button>
-        )}
+        <div className="flex flex-wrap items-baseline justify-end gap-x-3">
+          {closedCount > 0 && (
+            <button type="button" onClick={() => setShowClosed((v) => !v)} className="text-xs text-faint transition-colors hover:text-foreground max-sm:min-h-[44px]">
+              {showClosed ? `hide ${closedCount} gone from their boards` : `${closedCount} gone from their boards · show`}
+            </button>
+          )}
+          {hiddenCount > 0 && (
+            <button type="button" onClick={() => void restoreHidden()} disabled={restoring} aria-busy={restoring} className="text-xs text-faint transition-colors hover:text-foreground disabled:opacity-50 max-sm:min-h-[44px]">
+              {hiddenCount} hidden · {restoring ? "restoring…" : "restore"}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* multi-select action bar */}

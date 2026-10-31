@@ -10,7 +10,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -261,4 +261,23 @@ test("a user can set their profile without the assistant, and setup moves on", a
   assert.deepEqual([read.name, read.roles, read.compMin, read.compMax, read.authorizedIn, read.dealbreakers], ["Fay Example", ["Data Engineer"], 60000, 90000, ["Germany"], ["No on-site roles"]]);
   assert.ok(!(await fay.json("/api/doctor")).body.missing.includes("config/profile.yml"), "setup no longer asks for a profile");
   assert.equal((await fay.request("/cv")).status, 200);
+});
+
+test("the inbox marks postings that disappeared from their own board", async () => {
+  const gus = client("10.0.0.12");
+  await signUpAndConfirm(gus, { name: "Gus", email: "gus@e2e.test", password: "gus-password-123" });
+  const id = (await gus.json("/api/account/me")).body.user.id;
+  const data = join(work, "workspaces", id, "data");
+  mkdirSync(data, { recursive: true });
+  const live = "https://boards.greenhouse.io/acme/jobs/1";
+  const gone = "https://boards.greenhouse.io/acme/jobs/2";
+  writeFileSync(join(data, "pipeline.md"), `# Pipeline\n\n## Pendientes\n\n- [ ] ${live} | Acme | Data Engineer\n- [ ] ${gone} | Acme | ML Engineer\n`);
+  writeFileSync(join(data, "posting-status.json"), JSON.stringify({ version: 1, postings: {
+    [live]: { board: "greenhouse:Acme", firstSeen: "2026-11-01", lastSeen: "2026-11-05", misses: 0 },
+    [gone]: { board: "greenhouse:Acme", firstSeen: "2026-11-01", lastSeen: "2026-11-02", misses: 2 },
+  } }));
+  const inbox = (await gus.json("/api/pipeline")).body.inbox;
+  const byUrl = Object.fromEntries(inbox.map((j) => [j.url, j.presence ?? "open"]));
+  assert.equal(byUrl[live], "open");
+  assert.equal(byUrl[gone], "likely-closed");
 });
