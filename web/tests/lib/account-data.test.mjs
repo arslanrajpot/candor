@@ -21,7 +21,9 @@ function setup() {
   writeFileSync(join(root, "data/applications.md"), "| # |\n");
   writeFileSync(join(root, "output/cv.pdf"), Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]));
   writeFileSync(join(root, ".home/session.json"), "{}");
-  symlinkSync(join(base), join(root, "modes"));
+  // A link into the app's code, as every workspace has. A junction on Windows,
+  // where creating a symlink needs rights a CI runner doesn't have.
+  symlinkSync(join(base), join(root, "modes"), process.platform === "win32" ? "junction" : "dir");
   return { base, workspaces, db, user, root };
 }
 
