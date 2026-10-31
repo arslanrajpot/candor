@@ -72,6 +72,10 @@ jobs:
       # Skip the postinstall (npx playwright install chromium); the tests
       # never launch a browser, so the ~170 MB download is pure CI overhead.
       - run: npm install --ignore-scripts
+      # test-all.mjs also runs every web unit suite (the #2185 gate), and those
+      # import the web app's own packages (next, js-yaml…). Without them 40
+      # suites failed on every run, so this job could never pass.
+      - run: npm ci --prefix web --ignore-scripts
       - run: node test-all.mjs --quick
       - name: Go dashboard tests
         run: go test ./...
@@ -104,6 +108,10 @@ jobs:
           if-no-files-found: ignore
   upgrade-gate:
     name: Upgrade regression gate
+    # Upgrading from the newest release to a pull request's commit. A push to
+    # main has nothing to compare (this fork's history has no release tag as
+    # an ancestor of main), so the gate only runs where it means something.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     # About 2 minutes. Limited for the test job's reason.
     timeout-minutes: 20

@@ -289,3 +289,4 @@ web/out/
 # private data repo, never committed to this public one)
 /workspaces/
 data/candor-accounts.db*
+!config/local-paths.txt

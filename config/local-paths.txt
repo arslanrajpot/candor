@@ -1,0 +1,37 @@
+# Local automation scripts added for the scan -> shortlist -> digest -> health/rollup
+# pipeline (see docs/AUTOMATION.md). Declared here so `npm run update` never prunes
+# or overwrites them — see DATA_CONTRACT.md -> "Fork-local paths".
+scripts/shortlist-sweep.sh
+scripts/daily-digest-sweep.sh
+scripts/fetch-jds-for-digest.mjs
+scripts/morningscan-wrapper.sh
+scripts/portal-health-sweep.sh
+scripts/weekly-rollup.sh
+scripts/websearch-discovery-sweep.sh
+scripts/list-websearch-targets.mjs
+scripts/apply-websearch-discoveries.mjs
+# Added in the 2026-11-14 batch-selection refactor (see shortlist-sweep.sh's
+# own header comment) but never added here — a pre-existing gap found
+# 2026-11-26 by validate-system-paths-coverage.mjs / test-all.mjs.
+scripts/prepare-shortlist-batch.mjs
+scripts/apply-shortlist-skips.mjs
+scripts/apply-digest-marks.mjs
+scripts/draft-apply-sweep.sh
+# Added 2026-11-26: fail-fast usage-limit guard (shared by every sweep script
+# above), the stale-backlog pruner, and the deterministic hard-DQ pre-filter
+# (+ its shared lib module and test) that now runs ahead of shortlist-sweep.sh.
+scripts/_claude-run-guard.sh
+scripts/prune-stale-backlog.mjs
+scripts/apply-hard-dq-filter.mjs
+lib/hard-dq-filters.mjs
+# Added 2026-11-26: direct Gemini API text-completion worker (used by
+# shortlist-sweep.sh when CAREER_OPS_CLI=gemini — see lib/gemini-text-worker.mjs's
+# header for why this calls the API directly instead of the `gemini` CLI).
+scripts/run-gemini-worker.mjs
+lib/gemini-text-worker.mjs
+# tests/hard-dq-filters.test.mjs and tests/gemini-text-worker.test.mjs are NOT
+# listed here — tests/ is already a SYSTEM_PATHS prefix, and
+# validate-system-paths-coverage.mjs refuses a redundant declaration for a path
+# upstream already ships.
+scripts/evaluate-queued-api.mjs
+scripts/send-morning-digest.mjs

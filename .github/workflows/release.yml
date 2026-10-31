@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   release-please:
+    # Releases are cut by the upstream project, with a GitHub App this fork
+    # doesn't have; here the job could only fail on every push.
+    if: github.repository == 'career-ops-hq/career-ops'
     runs-on: ubuntu-latest
     steps:
       # release-please opens and updates its release PR with a GitHub App token,

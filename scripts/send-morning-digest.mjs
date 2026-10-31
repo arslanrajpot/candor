@@ -24,7 +24,8 @@
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import * as yaml from 'js-yaml';
+import { loadYaml } from '../lib/yaml-document.mjs';
+import { getProfilePath } from '../path-resolver.mjs';
 import { isMainModule } from '../lib/is-main-module.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,7 +94,7 @@ export function collectDigest(root, date) {
 
 export function emailWhenEmpty(root) {
   try {
-    const profile = yaml.load(read(join(root, 'config', 'profile.yml')) ?? '');
+    const profile = loadYaml(read(getProfilePath(root)) ?? '');
     return profile?.digest?.email_when_empty === true;
   } catch {
     return false;

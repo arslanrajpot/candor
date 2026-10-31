@@ -404,8 +404,9 @@ export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "i
     ["config/profile.yml", "config/profile.yml"],
     ["modes/_profile.md", "modes/_profile.md"],
     ["portals.yml", "portals.yml"],
-  ].filter(([rel]) => rel !== "portals.yml" || workspaceScansCompanies());
-  const missing = prereqs
+  ];
+  const applicable = prereqs.filter(([rel]) => rel !== "portals.yml" || workspaceScansCompanies());
+  const missing = applicable
     .filter(([rel]) => {
       if (rel === "portals.yml") {
         try {
@@ -424,7 +425,7 @@ export function doctorState(snapshot?: Pick<PipelineSummary, "applications" | "i
     (snapshot?.inbox ?? readInbox()).some((j) => !j.done);
   const onboardingNeeded = missing.length > 0;
   const phase: LifecyclePhase = !hasCv && !hasData ? "first-run" : onboardingNeeded ? "in-between" : "established";
-  return { phase, onboardingNeeded, missing, required: prereqs.map(([, label]) => label), hasCv, hasData };
+  return { phase, onboardingNeeded, missing, required: applicable.map(([, label]) => label), hasCv, hasData };
 }
 
 export type PipelineSummary = {
