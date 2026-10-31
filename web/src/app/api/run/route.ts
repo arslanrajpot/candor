@@ -29,6 +29,7 @@ import { resolveCvTemplate } from "@/lib/core/cv-template.mjs";
 import { profileRef } from "@/lib/core/profile-path.mjs";
 import { acquireTrackerWrite, releaseTrackerWrite, acquireInFlightRun, releaseInFlightRun } from "@/lib/core/run-registry";
 import { createRunFinalizer } from "@/lib/run-finalizer.mjs";
+import { formatRunWarnings } from "@/lib/run-warnings.mjs";
 import { readJsonObject } from "@/lib/json-body";
 import { aiErrorResponse, authorizeAiRun } from "@/lib/accounts/server";
 
@@ -438,7 +439,8 @@ export async function POST(req: Request) {
       };
       /** Surface non-fatal issues in the run log rather than only a server log. */
       const sendWarnings = (warnings: string[]) => {
-        for (const w of warnings) send({ type: "text", text: `⚠️ ${w}\n` });
+        const text = formatRunWarnings(warnings);
+        if (text) send({ type: "text", text });
       };
       /** Persist the emitted CV; streams the reason and returns false on failure. */
       const saveCv = (paths: PdfPaths, envelope: CvEnvelope) => {

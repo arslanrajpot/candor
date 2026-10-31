@@ -583,3 +583,10 @@ test("pdf tailoring is given the job block markup with job-location as a sibling
   assert.match(prompt, /<span class="job-company">EMPLOYER NAME<\/span>/);
   assert.match(prompt, /<\/div><div class="job-location">/);
 });
+
+test("pdf tailoring is given a 2-page length budget, so it selects content instead of copying all of cv.md", () => {
+  const p = buildPrompt({ kind: "pdf", input: "1", memory: "", today: "2026-11-14", cvTemplate: "templates/cv-template.html", reportFile: "reports/001-x-2026-11-13.md" });
+  assert.match(p, /LENGTH: the PDF must fit on 2 pages/);
+  assert.match(p, /at most 6 bullets for the most recent role/);
+  assert.match(p, /Never shrink fonts/);
+});
