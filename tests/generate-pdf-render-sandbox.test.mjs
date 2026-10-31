@@ -24,13 +24,15 @@ test('only files in the allowed folders load; the network and /proc never do', (
   mkdirSync(other, { recursive: true });
   writeFileSync(join(workspace, 'photo.png'), 'x');
   writeFileSync(join(other, 'cv.md'), 'secret');
-  symlinkSync(join(other, 'cv.md'), join(workspace, 'link.md'));
+  // Windows runners can't create symlinks without extra rights.
+  const canLink = process.platform !== 'win32';
+  if (canLink) symlinkSync(join(other, 'cv.md'), join(workspace, 'link.md'));
   const roots = [workspace];
   assert.equal(isAllowedRenderUrl(pathToFileURL(join(workspace, 'photo.png')).href, roots), true);
   assert.equal(isAllowedRenderUrl('data:image/png;base64,AAAA', roots), true);
   assert.equal(isAllowedRenderUrl(pathToFileURL(join(other, 'cv.md')).href, roots), false, "another account's files");
-  assert.equal(isAllowedRenderUrl(pathToFileURL(join(workspace, 'link.md')).href, roots), false, 'a symlink pointing out');
-  assert.equal(isAllowedRenderUrl('file:///proc/self/environ', roots), false);
-  assert.equal(isAllowedRenderUrl('file:///etc/passwd', roots), false);
+  if (canLink) assert.equal(isAllowedRenderUrl(pathToFileURL(join(workspace, 'link.md')).href, roots), false, 'a symlink pointing out');
+  assert.equal(isAllowedRenderUrl(pathToFileURL(process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/proc/self/environ').href, roots), false);
+  assert.equal(isAllowedRenderUrl(pathToFileURL(process.platform === 'win32' ? 'C:\\Windows\\System32' : '/etc/passwd').href, roots), false);
   assert.equal(isAllowedRenderUrl('https://attacker.example/beacon.png', roots), false);
 });
