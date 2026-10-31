@@ -198,10 +198,21 @@ run() {
     return 1
   fi
 
-  echo "Running batch-runner.sh --cli $AGENT_CLI --limit $DAILY_DRAFT_CEILING ..."
-  "$BATCH_DIR/batch-runner.sh" --cli "$AGENT_CLI" --limit "$DAILY_DRAFT_CEILING"
-  BATCH_STATUS=$?
-  echo "batch-runner.sh exit code: $BATCH_STATUS"
+  if [ "$AGENT_CLI" = "gemini" ]; then
+    # Gemini runs as a plain API with no tools, like the digest and shortlist
+    # steps (lib/gemini-text-worker.mjs says why). batch-runner.sh --cli gemini
+    # needs the `gemini` CLI, which these runners don't have, so every queued
+    # evaluation used to fail with "'gemini' not found in PATH".
+    echo "Running evaluate-queued-api.mjs --limit $DAILY_DRAFT_CEILING ..."
+    node "$REPO/scripts/evaluate-queued-api.mjs" --limit "$DAILY_DRAFT_CEILING"
+    BATCH_STATUS=$?
+    echo "evaluate-queued-api.mjs exit code: $BATCH_STATUS"
+  else
+    echo "Running batch-runner.sh --cli $AGENT_CLI --limit $DAILY_DRAFT_CEILING ..."
+    "$BATCH_DIR/batch-runner.sh" --cli "$AGENT_CLI" --limit "$DAILY_DRAFT_CEILING"
+    BATCH_STATUS=$?
+    echo "batch-runner.sh exit code: $BATCH_STATUS"
+  fi
 
   # ---- Step 4: cover letter draft (+ answers if score >= 4.5) per completed report ----
   DRAFTED=0

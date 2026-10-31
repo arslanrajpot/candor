@@ -62,7 +62,7 @@ export CANDOR_SYNC_STATE_DIR="$STATE_DIR"
 # scripts/sync-from-candor-data.sh already use, kept identical on purpose —
 # a human (or an agent) reading one of the three should be able to trust the
 # other two without re-deriving the list.
-DATA_PATHS=(cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions data output workspaces)
+DATA_PATHS=(cv.md config/profile.yml modes/_profile.md modes/_brief.md portals.yml writing-samples documents jds reports interview-prep batch/tracker-additions batch/batch-input.tsv batch/batch-state.tsv data output workspaces)
 
 # Databases restored at boot and pushed as snapshots, never rsynced.
 SQLITE_FILES=(data/candor-accounts.db data/rolescore.db)
