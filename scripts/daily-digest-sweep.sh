@@ -49,8 +49,15 @@ mkdir -p "$(dirname "$LOG_FILE")" "$REPO/reports"
 # How many PASS+MARGINAL roles is "enough" for one day before stopping early,
 # and the hard ceiling on how many get fully evaluated even if that target is
 # never reached (worst-case cost bound on a very bad day).
+#
+# Ceiling raised 100 -> 150 (2026-11-27, Arslan's ask): shortlist-sweep.sh's
+# batch just went 150 -> 300 (plus a compliance fix so it actually classifies
+# every posting instead of silently dropping most of them), so the Worth-a-
+# look + Maybe worklist feeding this stage should grow well beyond the old
+# ~5-6/day — give it room rather than clip it at the old ceiling. Target stays
+# at 10 (already above the 5-6/day qualified roles this was raised for).
 DAILY_QUALIFIED_TARGET=10
-DAILY_EVAL_CEILING=100
+DAILY_EVAL_CEILING=150
 
 NODE_BIN="$(command -v node || echo "/opt/homebrew/bin/node")"
 {
@@ -182,7 +189,8 @@ if [ "$AGENT_CLI" = "gemini" ]; then
     --instructions-text "$GEMINI_PROMPT" \
     "${GEMINI_CONTEXT_ARGS[@]}" \
     --section "RESULTS=$RESULTS_FILE" \
-    --section "DIGEST=$DIGEST_FILE" >> "$LOG_FILE" 2>&1
+    --section "DIGEST=$DIGEST_FILE" \
+    --max-output-tokens 16384 >> "$LOG_FILE" 2>&1
   RUN_STATUS=$?
 else
   CLAUDE_BIN="$(command -v claude || echo "$HOME/.local/bin/claude")"

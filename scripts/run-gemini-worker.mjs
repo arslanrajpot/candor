@@ -49,6 +49,12 @@ const USAGE = `Usage: node scripts/run-gemini-worker.mjs --instructions-file FIL
                             (repeatable; use instead of --out for a multi-file response)
   --model NAME              Gemini model (default: $GEMINI_MODEL or ${DEFAULT_GEMINI_MODEL})
   --max-output-tokens N     Default: 8192
+  --thinking-budget N       Internal "thoughts" token budget before the model writes its
+                            visible answer — counts against --max-output-tokens, so a low
+                            ceiling plus the model's own default thinking budget can silently
+                            truncate the real output (observed 2026-11-27). Default: 0
+                            (off) — every caller here is a single-pass classify/score-and-
+                            write task with its rubric already spelled out in the prompt.
   --help, -h                Show this message and exit
 
 Requires GEMINI_API_KEY in the environment or the repo's .env.
@@ -69,6 +75,7 @@ export function parseArgs(argv) {
       if (eq > 0) out.sections.push({ name: raw.slice(0, eq), path: raw.slice(eq + 1) });
     } else if (a === '--model') out.model = argv[++i];
     else if (a === '--max-output-tokens') out.maxOutputTokens = Number(argv[++i]);
+    else if (a === '--thinking-budget') out.thinkingBudget = Number(argv[++i]);
   }
   return out;
 }
@@ -146,6 +153,7 @@ async function main() {
       model: opts.model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
       userPrompt,
       maxOutputTokens: opts.maxOutputTokens || 8192,
+      ...(opts.thinkingBudget != null ? { thinkingBudget: opts.thinkingBudget } : {}),
     });
 
     if (opts.sections.length > 0) {

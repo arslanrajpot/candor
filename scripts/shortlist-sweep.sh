@@ -27,7 +27,13 @@ mkdir -p "$(dirname "$LOG_FILE")"
 # so the batch can be generous: the cost is the per-line judgments, not a
 # 450 KB read. Older pending lines wait; the scan appends ~300/day, so a
 # newest-first window keeps what reaches the digest fresh.
-SHORTLIST_BATCH=150
+#
+# Raised 150 -> 300 (2026-11-27, Arslan's ask): the digest stage's worklist is
+# built entirely from this stage's "Worth a look" + "Maybe" output (see
+# fetch-jds-for-digest.mjs), so a bigger raw batch here is the only way to grow
+# how many postings reach full evaluation each day. See also the GEMINI_PROMPT
+# compliance fix below — raising this alone was not enough.
+SHORTLIST_BATCH=300
 
 NODE_BIN="$(command -v node || echo "/opt/homebrew/bin/node")"
 
@@ -83,6 +89,8 @@ data/shortlist-batch.md starts with a header stating how many postings are in it
   - [ ] <url> | <company> | <title> | <location> | <comp> | posted: <date> | note: <text>
 (columns after the title are optional and may be absent). Classify EVERY posting listed there — the selection is already done, do not skip any and do not look for others.
 
+CRITICAL COMPLIANCE RULE: the batch file's header states exactly how many postings it contains (N). Your output MUST contain exactly N classification lines in total across the three sections below — one line per posting, no exceptions, no summarizing, no omitting the ones that are an obvious Skip. A posting that is off-target or unworkable still gets its own line under '## Skip' with a short reason; it is NEVER simply left out of the output. This is a mechanical classification pass over a short line each, not a curated highlights list — treat it as exhaustive data entry, not editorial selection. Before you finish, silently count your own output lines and confirm the total equals N; if it does not, go back and add every missing posting under '## Skip' before producing your final answer.
+
 For each posting, judge fit from TITLE and LOCATION only, against my actual profile schema (note: it does NOT use target_roles[].title or identity.location — use the real fields below):
   - target_roles.primary (list of title strings) AND target_roles.archetypes (list of {name, level, fit}, where fit is primary/secondary/adjacent) — a title matching or closely adjacent to any of these is a hit at that fit tier
   - candidate.location (my location, free text) and location.visa_status / location.needs_sponsorship / location.authorized_in — I am remote-only, based in Pakistan, not relocating, no sponsorship needed. A posting requiring on-site work or relocation is a hard Skip. A posting silent on location, or stating generic 'Remote', passes this check (do not penalize missing data) — the real geo-restriction check happens later in full evaluation, not here.
@@ -111,12 +119,29 @@ set +e
 touch "$RUN_MARKER"
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') shortlist sweep starting (batch $SHORTLIST_BATCH, cli $AGENT_CLI) ===" >> "$LOG_FILE" 2>&1
 if [ "$AGENT_CLI" = "gemini" ]; then
+  # Default maxOutputTokens (8192) was sized for the old 150-line batch; a full,
+  # compliant one-line-per-posting classification at SHORTLIST_BATCH=300 can
+  # approach that, so give it headroom rather than risk silent truncation.
   "$NODE_BIN" "$REPO/scripts/run-gemini-worker.mjs" \
     --instructions-text "$GEMINI_PROMPT" \
     --context "$REPO/config/profile.yml" \
     --context "$BATCH_FILE" \
-    --out "$SHORTLIST_FILE" >> "$LOG_FILE" 2>&1
+    --out "$SHORTLIST_FILE" \
+    --max-output-tokens 24576 >> "$LOG_FILE" 2>&1
   RUN_STATUS=$?
+  # Compliance sanity check (2026-11-27): the Gemini variant was observed
+  # classifying only a handful of postings instead of every one in the batch
+  # (e.g. 6 output lines for a 150-posting batch, with '## Skip' empty) despite
+  # the prompt's explicit instruction — logged loudly rather than silently
+  # trusted, since a short-circuited shortlist starves the digest stage below
+  # it of a worklist. Never blocks the run; visibility only.
+  if [ "$RUN_STATUS" = "0" ] && [ -f "$SHORTLIST_FILE" ]; then
+    CLASSIFIED_LINES=$(grep -c '^- ' "$SHORTLIST_FILE" 2>/dev/null || echo 0)
+    BATCH_COUNT=$(grep -c '^- \[ \]' "$BATCH_FILE" 2>/dev/null || echo 0)
+    if [ "$CLASSIFIED_LINES" -lt "$BATCH_COUNT" ]; then
+      echo "COMPLIANCE WARNING: shortlist classified $CLASSIFIED_LINES of $BATCH_COUNT batch postings — Gemini likely dropped postings instead of listing every one under Skip. Check $SHORTLIST_FILE." >> "$LOG_FILE" 2>&1
+    fi
+  fi
 else
   CLAUDE_BIN="$(command -v claude || echo "$HOME/.local/bin/claude")"
   source "$REPO/scripts/_claude-run-guard.sh"

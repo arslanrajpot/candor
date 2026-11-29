@@ -32,6 +32,10 @@ on:
                           #                     draft-apply-sweep.sh itself)
     - cron: '0 5 * * 0'   # 10:00 PKT Sunday -> portal-health-sweep.sh
     - cron: '0 15 * * 0'  # 20:00 PKT Sunday -> weekly-rollup.sh
+    - cron: '0 4 * * 1,4' # 09:00 PKT Mon & Thu -> followup-sweep.sh (matches
+                          #                        docs/AUTOMATION.md's
+                          #                        documented `0 9 * * 1,4`
+                          #                        local-launchd cadence)
   workflow_dispatch:
     inputs:
       job:
@@ -104,6 +108,7 @@ jobs:
               '55 0 * * *') echo "job=shortlist" >> "$GITHUB_OUTPUT" ;;
               '0 5 * * 0')  echo "job=portalhealth" >> "$GITHUB_OUTPUT" ;;
               '0 15 * * 0') echo "job=weeklyrollup" >> "$GITHUB_OUTPUT" ;;
+              '0 4 * * 1,4') echo "job=followup" >> "$GITHUB_OUTPUT" ;;
               *)            echo "job=unknown" >> "$GITHUB_OUTPUT" ;;
             esac
           fi

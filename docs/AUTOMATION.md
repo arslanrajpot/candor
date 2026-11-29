@@ -332,8 +332,10 @@ the OS scheduler instead and let it invoke the CLI headlessly.
 If your fork is already on GitHub, `.github/workflows/sweeps.yml` (if present
 in your fork) runs `morningscan-wrapper.sh`, `shortlist-sweep.sh` (which
 chains into `daily-digest-sweep.sh` and `draft-apply-sweep.sh` itself),
-`portal-health-sweep.sh`, and `weekly-rollup.sh` on GitHub's hosted runners —
-free on the Actions minutes quota, no laptop or paid VM required. It only
+`portal-health-sweep.sh`, `weekly-rollup.sh`, and `followup-sweep.sh` (Mon &
+Thu, matching the `0 9 * * 1,4` local-launchd cadence documented above) on
+GitHub's hosted runners — free on the Actions minutes quota, no laptop or
+paid VM required. It only
 works with `CAREER_OPS_CLI=gemini` (set as a workflow env var, no agentic CLI
 needed — see `## 2. Triage the queue` above for why), since a plain CI
 runner can't run `claude -p`/`codex exec` with any verified tool sandboxing.

@@ -1,0 +1,60 @@
+# career-ops web dashboard — Render.com deployment image.
+#
+# Separate from the root Dockerfile, which is a bind-mount dev container for
+# `docker compose up` (no COPY of sources, CMD bash). This one is
+# self-contained: it copies the repo in, builds the Next.js dashboard, and
+# ships a real entrypoint so Render can run it as a persistent, public web
+# service. See docs/HOSTING.md for the full one-time setup this depends on.
+#
+# Playwright base image (not a bare node image) because the hosted dashboard
+# keeps PDF generation working — the same reason the root Dockerfile uses it.
+FROM mcr.microsoft.com/playwright:v1.64.1-jammy
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    NODE_ENV=production \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl git rsync; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+# Claude Code CLI — the one verified-sandboxed agent (per web/src/lib/cli-fencing.mjs's
+# FENCERS table) the hosted dashboard can safely run unattended for its live
+# "run an evaluation" button. gemini-cli was ruled out: it was retired
+# 2026-06-18 (replaced by Antigravity CLI, which is OAuth-only, not usable
+# with a plain API key on a fresh host either) and runs unfenced here anyway.
+# Auth is CLAUDE_CODE_OAUTH_TOKEN — a long-lived token from `claude
+# setup-token`, drawing on the account's existing Pro/Max subscription, not
+# metered API billing. See docs/HOSTING.md.
+RUN npm install -g @anthropic-ai/claude-code
+
+WORKDIR /app
+
+# Root deps in their own layer. No root package-lock.json: it is deliberately
+# gitignored in this project (only web/package-lock.json is tracked — see
+# .github/workflows/sweeps.yml's own note on this), so `npm install`, not
+# `npm ci`, is the correct command here.
+COPY package.json ./
+RUN npm install --no-audit --no-fund
+
+# web/ deps, also their own layer — a real lockfile is tracked here, so npm
+# ci is both correct and faster.
+COPY web/package.json web/package-lock.json ./web/
+RUN cd web && npm ci --no-audit --no-fund
+
+# Now the rest of the source (gitignored personal-data paths are empty at
+# this point — render-start.sh overlays real content at container boot, never
+# at image-build time, same split CI already relies on).
+COPY . .
+
+# web/src/app/page.tsx (and friends) already declare `export const dynamic =
+# "force-dynamic"` specifically so a build with no user data on disk still
+# succeeds — "always read fresh local files at request time (never at
+# build — CI has no user data)" is that file's own comment.
+RUN cd web && npm run build
+
+RUN chmod +x scripts/render-start.sh
+
+ENTRYPOINT ["scripts/render-start.sh"]

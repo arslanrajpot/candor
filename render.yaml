@@ -1,0 +1,53 @@
+# Render.com Blueprint for the career-ops web dashboard.
+#
+# Deploy with: Render dashboard -> New -> Blueprint -> point at this repo.
+# Render reads this file and proposes the service below; every "sync: false"
+# value is left for the user to fill in by hand in Render's own dashboard —
+# never committed here. See docs/HOSTING.md for what each one is and how to
+# get it.
+services:
+  - type: web
+    name: career-ops-dashboard
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    plan: free
+    envVars:
+      # Private companion repo holding personal data (see
+      # .github/workflows/sweeps.yml's header for the public/private split
+      # this mirrors). Fine-grained PAT, Contents: Read and write, scoped to
+      # ONLY that repo — reuse the same one created for GitHub Actions, or
+      # make a second one if you would rather keep them separate.
+      - key: CANDOR_DATA_PAT
+        sync: false
+      # owner/repo spelling of the private data repo, if it is not
+      # arslanrajpot/candor-data.
+      - key: CANDOR_DATA_REPO
+        value: arslanrajpot/candor-data
+      # A long-lived token from `claude setup-token`, run on your own Mac —
+      # draws on your existing Claude subscription, not metered API billing.
+      - key: CLAUDE_CODE_OAUTH_TOKEN
+        sync: false
+      # Only needed if you also want Gemini available as a CLI choice in the
+      # dashboard's own Config screen for non-sandboxed workers; the live
+      # "run" button itself should be pointed at Claude Code (see
+      # docs/HOSTING.md for why).
+      - key: GEMINI_API_KEY
+        sync: false
+      # Same password gate your local Tailscale-exposed dashboard already
+      # uses (web/.env.local) — reuse the same hash/secret so one password
+      # covers both, or generate a fresh pair for this URL alone.
+      - key: CAREER_OPS_DASHBOARD_PASSWORD_HASH
+        sync: false
+      - key: CAREER_OPS_DASHBOARD_SESSION_SECRET
+        sync: false
+      # Must name the *.onrender.com hostname Render assigns this service
+      # (shown once the service exists) — this is both what widens the
+      # server's bind to accept external traffic and the Host-header
+      # allow-list the request guard checks (see
+      # web/src/lib/bind-host.mjs / origin-guard.mjs). Update it once you
+      # know the assigned hostname; the service will not be reachable
+      # until this is set correctly.
+      - key: CAREER_OPS_WEB_ALLOWED_HOSTS
+        sync: false
+      - key: CANDOR_DATA_SYNC_INTERVAL
+        value: "120"
