@@ -11,7 +11,6 @@
 FROM mcr.microsoft.com/playwright:v1.64.1-jammy
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    NODE_ENV=production \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 RUN set -eux; \
@@ -53,7 +52,16 @@ COPY . .
 # "force-dynamic"` specifically so a build with no user data on disk still
 # succeeds — "always read fresh local files at request time (never at
 # build — CI has no user data)" is that file's own comment.
+#
+# NODE_ENV is deliberately NOT set to production before this step: npm skips
+# devDependencies under NODE_ENV=production, and Next.js needs one of them —
+# @tailwindcss/postcss — at build time, not just at runtime. Confirmed live
+# on Render (2026-11-29): the build failed with "Cannot find module
+# '@tailwindcss/postcss'" the first time this Dockerfile set NODE_ENV=production
+# earlier in the file. Set it now, after the build, for the actual running
+# service.
 RUN cd web && npm run build
+ENV NODE_ENV=production
 
 RUN chmod +x scripts/render-start.sh
 
