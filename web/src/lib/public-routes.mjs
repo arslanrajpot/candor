@@ -4,7 +4,7 @@
 // can never disagree about what "public" means. Edge-safe: no node imports.
 
 const PUBLIC_PAGES = ["/welcome", "/dashboard-login"];
-const PUBLIC_API = ["/api/dashboard-session"];
+const PUBLIC_API = ["/api/dashboard-session", "/api/health"];
 // RoleScore is a separate, multi-tenant product living inside this codebase
 // (its own per-user auth in lib/rolescore/session.mjs) — it must never sit
 // behind career-ops's single shared dashboard password, and it renders its
