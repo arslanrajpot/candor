@@ -14,3 +14,10 @@ reports/*.md
 *.log
 .DS_Store
 writing-samples
+
+# Local build outputs — Render builds from a clean git checkout, but a local
+# `docker build -f Dockerfile.render .` would otherwise ship these and let
+# COPY . . overwrite the image's own npm ci / next build results.
+web/node_modules
+web/.next
+web/.next-*

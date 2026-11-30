@@ -61,7 +61,13 @@ clone_or_pull_data() {
   if [ ! -d "$DATA_DIR/.git" ]; then
     log "cloning candor-data (first boot this container)"
     rm -rf "$DATA_DIR"
-    if ! git clone --quiet "https://github.com/${DATA_REPO}.git" "$DATA_DIR"; then
+    # --depth 1: every boot on the free tier is a fresh container, and this
+    # clone sits on the cold-start path. Only the tip is ever read, rebased on,
+    # or pushed from, so the dashboard-edit/sweep history (which grows every
+    # cycle) is dead weight here. Pull, rebase and push all work on a shallow
+    # clone because the remote always holds the parent commits.
+    if ! git clone --quiet --depth 1 --single-branch --branch main \
+        "https://github.com/${DATA_REPO}.git" "$DATA_DIR"; then
       log "clone failed — dashboard will start with no personal data until the next cycle"
       return 1
     fi
@@ -115,15 +121,30 @@ push_writes_back() {
   )
 }
 
-log "=== render-start: initial sync ==="
-clone_or_pull_data
-overlay_onto_app
-
+# The initial sync runs in the background, ahead of the loop, instead of
+# blocking the server start. Render routes the first request (the one that woke
+# the free instance) only once the port is open, so a foreground clone added its
+# whole duration to every cold start — for the public /welcome page, which reads
+# no personal data at all. Pages are force-dynamic and read files per request,
+# so signed-in pages pick the data up as soon as the overlay lands (a few
+# seconds after boot). The push-back loop still starts only AFTER this initial
+# sync, exactly as before, so the empty pre-overlay checkout can never be
+# pushed over candor-data.
 (
+  log "=== render-start: initial sync (background) ==="
+  clone_or_pull_data
+  overlay_onto_app
+  log "=== render-start: initial sync done ==="
   while true; do
     sleep "$SYNC_INTERVAL"
-    clone_or_pull_data && overlay_onto_app
+    # Push first, then pull. The other order lost every dashboard edit: the
+    # overlay rsyncs candor-data's older copy over the file the dashboard just
+    # changed (rsync -a replaces any file whose size/mtime differ), so
+    # push_writes_back then found nothing to commit. Reproduced locally against
+    # a bare repo before this reorder; push_writes_back already rebases onto
+    # whatever a sweep pushed meanwhile before it pushes.
     push_writes_back
+    clone_or_pull_data && overlay_onto_app
   done
 ) &
 
