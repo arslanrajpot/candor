@@ -6,9 +6,48 @@
 # ships a real entrypoint so Render can run it as a persistent, public web
 # service. See docs/HOSTING.md for the full one-time setup this depends on.
 #
-# Playwright base image (not a bare node image) because the hosted dashboard
-# keeps PDF generation working — the same reason the root Dockerfile uses it.
-FROM mcr.microsoft.com/playwright:v1.64.1-jammy
+# A slim Node image plus only Chromium's headless shell, not the Playwright
+# image. That image bundles Chromium, Firefox and WebKit (3.3 GB before any app
+# code), and every free-tier wake-up starts a container from this image, so its
+# size sits on the cold-start path. Nothing here uses Firefox or WebKit: PDF
+# generation launches headless Chromium only. Same Node version as the
+# Playwright 1.64.1 image it replaces.
+# ---- Stage 1: build the dashboard -------------------------------------------
+FROM node:26.13.0-bookworm-slim AS web-build
+WORKDIR /app
+
+# Root deps too, because the dashboard imports shared modules from the repo
+# root. No browser download: this stage never runs one.
+COPY package.json ./
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund
+
+# web/ deps in their own layer — a real lockfile is tracked here, so npm ci
+# is both correct and faster.
+COPY web/package.json web/package-lock.json ./web/
+RUN cd web && npm ci --no-audit --no-fund
+
+COPY . .
+
+# web/src/app/page.tsx (and friends) already declare `export const dynamic =
+# "force-dynamic"` specifically so a build with no user data on disk still
+# succeeds — "always read fresh local files at request time (never at
+# build — CI has no user data)" is that file's own comment.
+#
+# NODE_ENV is deliberately NOT set to production before this step: npm skips
+# devDependencies under NODE_ENV=production, and Next.js needs one of them —
+# @tailwindcss/postcss — at build time, not just at runtime. Confirmed live
+# on Render (2026-11-29): the build failed with "Cannot find module
+# '@tailwindcss/postcss'" the first time this Dockerfile set NODE_ENV=production.
+# After the build, drop what only the build needed (devDependencies and Next's
+# build cache) so the runtime stage copies just what it serves.
+RUN set -eux; \
+    cd web; \
+    npm run build; \
+    npm prune --omit=dev --no-audit --no-fund; \
+    rm -rf .next/cache
+
+# ---- Stage 2: the image Render runs ------------------------------------------
+FROM node:26.13.0-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -27,7 +66,7 @@ RUN set -eux; \
 # Auth is CLAUDE_CODE_OAUTH_TOKEN — a long-lived token from `claude
 # setup-token`, drawing on the account's existing Pro/Max subscription, not
 # metered API billing. See docs/HOSTING.md.
-RUN npm install -g @anthropic-ai/claude-code
+RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
 
 WORKDIR /app
 
@@ -36,31 +75,26 @@ WORKDIR /app
 # .github/workflows/sweeps.yml's own note on this), so `npm install`, not
 # `npm ci`, is the correct command here.
 COPY package.json ./
-RUN npm install --no-audit --no-fund
-
-# web/ deps, also their own layer — a real lockfile is tracked here, so npm
-# ci is both correct and faster.
-COPY web/package.json web/package-lock.json ./web/
-RUN cd web && npm ci --no-audit --no-fund
+# The root postinstall would download full Chromium; skip it and install just
+# the headless shell (all PDF generation needs) with its system libraries.
+RUN set -eux; \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund; \
+    npx playwright install --with-deps --only-shell chromium; \
+    npm cache clean --force; \
+    rm -rf /var/lib/apt/lists/*
 
 # Now the rest of the source (gitignored personal-data paths are empty at
 # this point — render-start.sh overlays real content at container boot, never
 # at image-build time, same split CI already relies on).
 COPY . .
 
-# web/src/app/page.tsx (and friends) already declare `export const dynamic =
-# "force-dynamic"` specifically so a build with no user data on disk still
-# succeeds — "always read fresh local files at request time (never at
-# build — CI has no user data)" is that file's own comment.
-#
-# NODE_ENV is deliberately NOT set to production before this step: npm skips
-# devDependencies under NODE_ENV=production, and Next.js needs one of them —
-# @tailwindcss/postcss — at build time, not just at runtime. Confirmed live
-# on Render (2026-11-29): the build failed with "Cannot find module
-# '@tailwindcss/postcss'" the first time this Dockerfile set NODE_ENV=production
-# earlier in the file. Set it now, after the build, for the actual running
-# service.
-RUN cd web && npm run build
+# The dashboard is built in the web-build stage above; only its runtime output
+# comes across: production node_modules and the compiled .next (without its
+# build cache). Copying from a separate stage, rather than pruning here, is what
+# actually keeps devDependencies and the cache out of the image: a file deleted
+# in a later layer still ships in the earlier layer that created it.
+COPY --from=web-build /app/web/node_modules ./web/node_modules
+COPY --from=web-build /app/web/.next ./web/.next
 ENV NODE_ENV=production
 
 RUN chmod +x scripts/render-start.sh
