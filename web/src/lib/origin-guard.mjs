@@ -117,6 +117,23 @@ export function parseAllowedHosts(envValue) {
   return out;
 }
 
+import { isPublicPage } from "./public-routes.mjs";
+
+// Paths a browser may reach from another site with a plain read: the public,
+// signed-out pages (so a link to /welcome from a portfolio or an email works)
+// and the liveness probe (which returns nothing but {ok: true}). Only GET/HEAD
+// qualifies, and only a top-level navigation for pages, so this cannot be used
+// to drive a state-changing request or to read anything personal: pages behind
+// the sign-in gate and every other /api route stay same-origin only.
+const CROSS_SITE_READABLE_API = new Set(["/api/health"]);
+
+function isCrossSiteSafeRead({ method, pathname, secFetchMode }) {
+  if (!pathname || (method !== "GET" && method !== "HEAD")) return false;
+  if (CROSS_SITE_READABLE_API.has(pathname)) return true;
+  if (pathname.startsWith("/api/")) return false;
+  return secFetchMode === "navigate" && isPublicPage(pathname);
+}
+
 function block(reason) {
   return { ok: false, status: 403, reason };
 }
@@ -129,9 +146,12 @@ function block(reason) {
  * @param {string|null} req.host          Host header
  * @param {Set<string>} req.allowedHosts  extra non-loopback hosts opted in
  * @param {Set<string>} [req.allowedOrigins] extra origins allowed to call the API
+ * @param {string} [req.method]           HTTP method (for the public-read exception)
+ * @param {string} [req.pathname]         request path (for the public-read exception)
+ * @param {string|null} [req.secFetchMode] Sec-Fetch-Mode header, if any
  * @returns {{ok: true} | {ok: false, status: number, reason: string}}
  */
-export function checkRequest({ secFetchSite, origin, host, allowedHosts, allowedOrigins }) {
+export function checkRequest({ secFetchSite, origin, host, allowedHosts, allowedOrigins, method, pathname, secFetchMode }) {
   // Host filter (see header — NOT the LAN control): loopback, or an opted-in
   // host. A direct client picks its own Host, so this cannot be what closes F2.
   const normalizedHost = normalizeHost(host);
@@ -157,6 +177,9 @@ export function checkRequest({ secFetchSite, origin, host, allowedHosts, allowed
   //   same-site / cross-site — another origin        → block
   if (secFetchSite) {
     if (secFetchSite === "same-origin" || secFetchSite === "none") return { ok: true };
+    // A link from another site to a public page, or a wake-up check of
+    // /api/health. Still behind the Host filter above.
+    if (isCrossSiteSafeRead({ method, pathname, secFetchMode })) return { ok: true };
     return block(`cross-origin request refused (Sec-Fetch-Site: ${secFetchSite})`);
   }
 

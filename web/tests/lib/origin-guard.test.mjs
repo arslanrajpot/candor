@@ -344,3 +344,59 @@ test("the guard still works with no allowedOrigins passed at all", () => {
   });
   assert.equal(d.ok, true);
 });
+
+// --- cross-site reads of public pages ------------------------------------
+
+const ALLOWED = parseAllowedHosts("career-ops.example.com");
+const crossSite = (over) =>
+  checkRequest({
+    secFetchSite: "cross-site",
+    secFetchMode: "navigate",
+    method: "GET",
+    origin: null,
+    host: "career-ops.example.com",
+    allowedHosts: ALLOWED,
+    ...over,
+  });
+
+test("a link from another site to a public page is allowed", () => {
+  assert.equal(crossSite({ pathname: "/welcome" }).ok, true);
+  assert.equal(crossSite({ pathname: "/dashboard-login" }).ok, true);
+});
+
+test("a cross-site wake-up check of /api/health is allowed in any fetch mode", () => {
+  assert.equal(crossSite({ pathname: "/api/health", secFetchMode: "no-cors" }).ok, true);
+  assert.equal(crossSite({ pathname: "/api/health", secFetchMode: "cors", method: "HEAD" }).ok, true);
+});
+
+test("cross-site requests to signed-in pages stay blocked", () => {
+  assert.equal(crossSite({ pathname: "/pipeline" }).ok, false);
+  assert.equal(crossSite({ pathname: "/" }).ok, false);
+});
+
+test("cross-site writes and other API routes stay blocked, even on public paths", () => {
+  assert.equal(crossSite({ pathname: "/welcome", method: "POST" }).ok, false);
+  assert.equal(crossSite({ pathname: "/api/dashboard-session", method: "POST" }).ok, false);
+  assert.equal(crossSite({ pathname: "/api/dashboard-session" }).ok, false);
+  assert.equal(crossSite({ pathname: "/api/health", method: "POST" }).ok, false);
+});
+
+test("a public page fetched cross-site without navigating stays blocked", () => {
+  assert.equal(crossSite({ pathname: "/welcome", secFetchMode: "cors" }).ok, false);
+  assert.equal(crossSite({ pathname: "/welcome", secFetchMode: "no-cors" }).ok, false);
+});
+
+test("the Host filter still applies to cross-site public reads", () => {
+  assert.equal(crossSite({ pathname: "/welcome", host: "evil.example" }).ok, false);
+  assert.equal(crossSite({ pathname: "/api/health", host: "evil.example" }).ok, false);
+});
+
+test("callers that omit the new fields keep the old strict behaviour", () => {
+  const legacy = checkRequest({
+    secFetchSite: "cross-site",
+    origin: null,
+    host: "career-ops.example.com",
+    allowedHosts: ALLOWED,
+  });
+  assert.equal(legacy.ok, false);
+});

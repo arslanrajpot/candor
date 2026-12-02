@@ -75,6 +75,9 @@ async function checkDashboardAuth(req: NextRequest) {
 export async function proxy(req: NextRequest) {
   const decision = checkRequest({
     secFetchSite: req.headers.get("sec-fetch-site"),
+    secFetchMode: req.headers.get("sec-fetch-mode"),
+    method: req.method,
+    pathname: req.nextUrl.pathname,
     origin: req.headers.get("origin"),
     host: req.headers.get("host"),
     allowedHosts: parseAllowedHosts(process.env.CAREER_OPS_WEB_ALLOWED_HOSTS),
